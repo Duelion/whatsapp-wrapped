@@ -292,8 +292,37 @@ def _detect_date_order(raw_text: str) -> str:
     return "ambiguous"
 
 
-# Media keywords mapped to their type - used for language-agnostic detection
-# If a short message (2-3 words) starts with one of these, it's a media placeholder
+# Some iOS notices have the same timestamp and sender fields as messages.
+# Match the export's direction mark AND a complete event, never a sender name.
+_MARK = r"[\u200e\u200f]"
+_NOTICE = (
+    r"(?i)^(?:"
+    r"you(?:['’]re| are) (?:now|no longer) an admin|you were added|"
+    r"(?:ya no eres|ahora eres) (?:un )?admin(?:istrador(?:a)?)?|"
+    r".+ (?:pinned|unpinned) a message|.+ (?:fijó|desfijó) un mensaje|"
+    r".+ (?:left|salió(?: del grupo)?|joined using this group['’]s invite link)|"
+    r".+ (?:added|removed|añadió a|eliminó a) .+|"
+    r".+ (?:created (?:this )?group|creó el grupo|changed the subject|cambió el asunto)(?: .+)?|"
+    r".+ (?:changed this group['’]s (?:icon|settings)|(?:changed|deleted) the group description|"
+    r"cambió (?:el ícono|la descripción) del grupo)|"
+    r".+ started a (?:voice|video) call|(?:missed )?(?:video|voice) call(?:\. .+ joined)?|"
+    r"this message was deleted(?: by admin .+)?|you deleted this message(?: as admin)?|"
+    r"(?:se eliminó|eliminaste) este mensaje|"
+    r"only messages that mention or people share with @meta ai can be read by meta\.(?s:.*)"
+    r")[.!]?$"
+)
+
+
+def _notice_expr() -> pl.Expr:
+    raw = pl.col("message")
+    marked = raw.str.contains("^" + _MARK)
+    clean = raw.str.replace_all(_MARK, "").str.replace_all(r"[ \t]+", " ").str.strip_chars()
+    encryption = clean.str.contains(
+        r"^(Messages and calls are end-to-end encrypted|Los mensajes y las llamadas están cifrados)"
+    )
+    return (encryption | (marked & clean.str.contains(_NOTICE))).fill_null(False)
+
+
 MEDIA_KEYWORDS = {
     "video": "video",
     "vídeo": "video",
@@ -317,13 +346,21 @@ MEDIA_KEYWORDS = {
 def message_type_expr() -> pl.Expr:
     """Classify short localized placeholders using the same rules for all entry points."""
     message = pl.col("message").str.strip_chars("\u200e\u200f").str.strip_chars().str.to_lowercase()
+    # Only infer unfamiliar translations when the export marks a placeholder.
+    # Ordinary short messages such as "video games" are still authored text.
+    marked = pl.col("message").str.contains(r"^[\u200e\u200f<]")
+    omitted = message.str.contains(
+        r"\s(?:omitted|omitid[oa]|weggelassen|absent|missing|omis|omise|omesso|omessa|weggelaten)>?$"
+    )
     keyword = message.str.extract(r"^<?(\p{L}+)(?:\s+\S+){1,2}>?$", 1)
     return (
         pl.when(message.str.contains(r"^(location|ubicación):"))
         .then(pl.lit("location"))
         .when(message.str.contains(r"https?://"))
         .then(pl.lit("link"))
-        .otherwise(keyword.replace_strict(MEDIA_KEYWORDS,default="text"))
+        .when(marked | omitted)
+        .then(keyword.replace_strict(MEDIA_KEYWORDS, default="text"))
+        .otherwise(pl.lit("text"))
         .alias("message_type")
     )
 
@@ -340,7 +377,7 @@ def parse_chat(raw_text: str) -> pl.DataFrame:
         raw_text: Raw chat text content
 
     Returns:
-        DataFrame with columns: timestamp, name, message, message_type
+        DataFrame including timestamp, name, message, message_type and is_system
     """
     messages = []
 
@@ -442,23 +479,18 @@ def parse_chat(raw_text: str) -> pl.DataFrame:
         .otherwise(pl.col("name"))
         .alias("name")
     )
-    return df.with_columns(message_type_expr()).sort("timestamp", maintain_order=True)
+    return df.with_columns(
+        message_type_expr(),
+        (pl.col("is_system") | _notice_expr()).alias("is_system"),
+    ).sort("timestamp", maintain_order=True)
 
 
 def filter_system_messages(df: pl.DataFrame) -> pl.DataFrame:
-    """Exclude authorless records and marked iOS notices, not ordinary conversation."""
-    authorless = pl.col("is_system") if "is_system" in df.columns else pl.col("name") == "System"
-    text = pl.col("message")
-    # iOS sometimes includes a sender on a group event. Require the export's
-    # direction mark as well as an event phrase to avoid matching prose.
-    marked_event = text.str.contains(r"^[\u200e\u200f]") & text.str.contains(
-        r"(?i)\b(added|removed|left|changed the subject|changed this group|created group|"
-        r"añadió a|eliminó a|salió|cambió el asunto|cambió el ícono|creó el grupo)\b"
-    )
-    encryption_notice = text.str.contains(
-        r"^[\u200e\u200f]*(Messages and calls are end-to-end encrypted|Los mensajes y las llamadas están cifrados)"
-    )
-    return df.filter(~(authorless | marked_event | encryption_notice))
+    """Remove export events before computing membership or activity thresholds."""
+    if "is_system" in df.columns:
+        return df.filter(~pl.col("is_system"))
+    # External frames may predate the parser's explicit event flag.
+    return df.filter((pl.col("name") != "System") & ~_notice_expr())
 
 
 def filter_bot_users(df: pl.DataFrame) -> pl.DataFrame:

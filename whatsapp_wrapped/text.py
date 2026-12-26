@@ -26,9 +26,22 @@ def extract_emojis(text: str | None) -> list[str]:
 
 def message_text() -> pl.Expr:
     """Include link captions, skipping the URL itself and non-text placeholders."""
+    # Poll questions and choices are authored. Labels and vote totals are not.
+    text = pl.col("message").fill_null("")
+    poll = text.str.contains(r"^[\u200e\u200f]+POLL:\n")
+    cleaned = (
+        pl.when(poll)
+        .then(
+            text.str.replace_all(r"(?m)^[\u200e\u200f]*(?:POLL|OPTION): *", "").str.replace_all(
+                r"(?m) \(\d+ votes?\)$", ""
+            )
+        )
+        .otherwise(text)
+        .str.replace(r"[\u200e\u200f]+<This message was edited>$", "")
+    )
     return (
         pl.when(pl.col("message_type").is_in(["text", "link"]))
-        .then(pl.col("message").fill_null("").str.replace_all(_EXCLUDED, " "))
+        .then(cleaned.str.replace_all(_EXCLUDED, " "))
         .otherwise(pl.lit(""))
     )
 

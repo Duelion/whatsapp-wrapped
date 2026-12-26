@@ -30,12 +30,12 @@ Keep `REPORT_CHARTS` in document order. The first Plotly figure loads the intera
 
 ## Metric definitions
 
-- **Message selection.** Authorless records, recognized direction-marked group notices, encryption announcements and known bot accounts are excluded by default. System and media detection are heuristics. Short phrases beginning with a media keyword can resemble a localized placeholder.
+- **Message selection.** Authorless records, recognized direction-marked group notices, encryption announcements and known bot accounts are excluded by default. Sender-prefixed notices such as pins, admin changes, missed calls and deletion placeholders are flagged before counting members or applying thresholds. Filter by event text and export markers, never by group or sender names. Detection is heuristic and varies by locale. Use filter_system=False to inspect flagged records.
 - **Days.** Count calendar dates from the first selected message through the last, including both endpoints. The daily average includes inactive dates. The quietest day considers only dates with messages.
 - **Activity.** A streak is a run of dates with messages. Silence counts whole inactive dates between active dates. Consecutive active dates have zero intervening days.
-- **Words.** Count runs of letters or numbers, allowing internal hyphens and apostrophes. Exclude URLs, mentions, emoji and media placeholders. Link captions count. The member average divides by text messages plus links with a word-bearing caption. The word cloud applies additional stopword and length filters. Word segmentation is approximate in languages without spaces.
+- **Words.** Count runs of letters or numbers, allowing internal hyphens and apostrophes. Exclude URLs, mentions, emoji and media placeholders. Link captions and poll questions and choices count. English export labels, poll vote totals and marked edit suffixes are stripped for text metrics. The member average divides by text messages plus links with a word-bearing caption. The word cloud applies additional stopword and length filters. Word segmentation is approximate in languages without spaces.
 - **Emoji.** Adjacent emoji count individually. Regional indicator pairs, skin tones, keycaps and joined pictographs stay together. Diversity counts distinct extracted sequences.
 - **Rankings.** Equal message totals sort by name. Equal activity totals favor the earliest hour, weekday starting Monday, or calendar date.
-- **Longest conversation.** This existing field ranks dates by message count multiplied by unique participants. It does not measure a continuous session.
+- **Longest conversation.** A gap over 30 minutes starts a new session, including across midnight. Prefer sessions with multiple senders, then rank by elapsed time, message count and earliest start.
 
 Run `uv run --locked pytest` for the synthetic suite. For a real WebKit check, install the static extra and browser, then generate a report with `--static` and confirm both files exist. Keep exports and generated reports out of version control.

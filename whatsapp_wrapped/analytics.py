@@ -75,7 +75,7 @@ class ChatAnalytics:
     # Special stats
     busiest_day: tuple[str, int]  # (date_str, count)
     quietest_day: tuple[str, int]
-    longest_conversation: dict  # Highest daily message count × participant count
+    longest_conversation: dict  # Longest active session by elapsed time
     total_stickers: int  # total stickers sent
 
     # Word cloud data
@@ -174,18 +174,56 @@ def _time_counts(daily: pl.DataFrame) -> tuple[pl.DataFrame, pl.DataFrame]:
     )
 
 
+def _longest_conversation(df: pl.DataFrame) -> dict:
+    """Prefer exchanges with multiple senders. A gap over 30 minutes ends a session."""
+    sessions = (
+        df.select("timestamp", "name")
+        .sort("timestamp")
+        .with_columns(
+            (pl.col("timestamp").diff() > pl.duration(minutes=30))
+            .fill_null(False)
+            .cast(pl.UInt32)
+            .cum_sum()
+            .alias("session")
+        )
+        .group_by("session")
+        .agg(
+            pl.col("timestamp").min().alias("start"),
+            pl.col("timestamp").max().alias("end"),
+            pl.len().alias("messages"),
+            pl.col("name").n_unique().alias("participants"),
+        )
+        .with_columns(
+            (pl.col("end") - pl.col("start")).alias("duration"),
+            (pl.col("participants") > 1).alias("exchange"),
+        )
+    )
+    best = sessions.sort(
+        ["exchange", "duration", "messages", "start"], descending=[True, True, True, False]
+    ).row(0, named=True)
+    start, end = best["start"], best["end"]
+    label = start.strftime("%B %d, %Y")
+    if end.date() != start.date():
+        label += end.strftime(" – %B %d, %Y")
+    return {
+        "date": label,
+        "messages": best["messages"],
+        "participants": best["participants"],
+        "start": start,
+        "end": end,
+        "duration_minutes": int(best["duration"].total_seconds() // 60),
+    }
+
+
 def analyze_chat(df: pl.DataFrame) -> ChatAnalytics:
     """Analyze a selection once. Include both calendar endpoints and zero-fill gaps."""
     if df.is_empty():
         raise ValueError("Cannot analyze a chat with no messages.")
     rows = _prepare(df)
-    daily = (
-        rows.group_by("date")
-        .agg(pl.len().alias("count"), pl.col("name").n_unique().alias("participants"))
-        .sort("date")
-    )
-    messages_by_date = daily.select("date", "count")
-    days = pl.date_range(daily["date"][0], daily["date"][-1], eager=True).to_list()
+    messages_by_date = rows.group_by("date").len(name="count").sort("date")
+    days = pl.date_range(
+        messages_by_date["date"][0], messages_by_date["date"][-1], eager=True
+    ).to_list()
     messages_by_weekday, messages_by_month = _time_counts(messages_by_date)
 
     # Partition once instead of filtering the entire conversation for every name.
@@ -222,11 +260,8 @@ def analyze_chat(df: pl.DataFrame) -> ChatAnalytics:
             **{kind: [u.message_types.get(kind, 0) for u in users] for kind in sorted(types)},
         }
     )
-    busiest = daily.row(daily["count"].arg_max(), named=True)
-    quietest = daily.row(daily["count"].arg_min(), named=True)
-    # Retain the existing participation-weighted day metric. Ties go to the first date.
-    score = daily["count"].cast(pl.UInt64) * daily["participants"]
-    best = daily.row(score.arg_max(), named=True)
+    busiest = messages_by_date.row(messages_by_date["count"].arg_max(), named=True)
+    quietest = messages_by_date.row(messages_by_date["count"].arg_min(), named=True)
     return ChatAnalytics(
         total_messages=rows.height,
         total_members=len(users),
@@ -248,11 +283,7 @@ def analyze_chat(df: pl.DataFrame) -> ChatAnalytics:
         emoji_diversity=len(overall),
         busiest_day=(str(busiest["date"]), busiest["count"]),
         quietest_day=(str(quietest["date"]), quietest["count"]),
-        longest_conversation={
-            "date": best["date"].strftime("%B %d, %Y"),
-            "messages": best["count"],
-            "participants": best["participants"],
-        },
+        longest_conversation=_longest_conversation(df),
         total_stickers=types["sticker"],
         word_frequencies=extract_word_frequencies(df),
     )
