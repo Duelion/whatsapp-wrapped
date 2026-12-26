@@ -125,7 +125,7 @@ class Session:
         self.times.clear()
         return self.options()
 
-    def analyze(self, year, selected, title, anonymous):
+    def analyze(self, year, selected, title, anonymous, ignored_words=""):
         t = perf_counter()
         from .analytics import analyze_chat
         from .parser import get_chat_metadata
@@ -135,7 +135,7 @@ class Session:
         title = title.strip()[:90] or f"Chat {year}"
         members = self.chat.members(year, True)
         mapping = {members[i]: alias[:80] for i, alias in selected}
-        key = (year, tuple(sorted(mapping.items())), title, anonymous)
+        key = (year, tuple(sorted(mapping.items())), title, anonymous, ignored_words)
         if key == self.key and "desktop" in self.outputs:
             return {"cached": True, "static": "static" in self.outputs}
         self.delete_reports()
@@ -143,12 +143,16 @@ class Session:
         self.title = title
         self.metadata = get_chat_metadata(rows, title)
         self.stats = analyze_chat(rows)
-        if anonymous:
-            # Use the same tokenization as the word cloud, before any rendering.
+        if anonymous or ignored_words.strip():
+            from .text import word_tokens
             import polars as pl
 
-            names = members + list(mapping.values()) + self.chat.messages["name_original"].unique().to_list()
-            tokens = pl.Series(names).str.to_lowercase().str.extract_all(r"\p{L}+").explode()
+            exclusions = [ignored_words]
+            if anonymous:
+                exclusions.extend(members)
+                exclusions.extend(mapping.values())
+                exclusions.extend(self.chat.messages["name_original"].unique().to_list())
+            tokens = pl.select(word_tokens(pl.lit(exclusions).explode())).to_series().explode()
             self.stats.word_frequencies = self.stats.word_frequencies.filter(
                 ~pl.col("word").is_in(tokens.drop_nulls().unique().to_list())
             )

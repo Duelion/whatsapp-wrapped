@@ -257,10 +257,15 @@ def _stopwords() -> frozenset[str]:
     return frozenset(stopwords)
 
 
+def word_tokens(text: pl.Expr) -> pl.Expr:
+    """Use identical word boundaries for cloud entries and exclusions."""
+    return text.str.to_lowercase().str.extract_all(r"\p{L}+")
+
+
 def extract_word_frequencies(df: pl.DataFrame, min_word_length: int = 3) -> pl.DataFrame:
     """Count words for the cloud, excluding numbers, short words and stopwords."""
     return (
-        with_content_fields(df).select(message_text().str.to_lowercase().str.extract_all(r"\p{L}+").alias("word"))
+        with_content_fields(df).select(word_tokens(message_text()).alias("word"))
         .explode("word")
         .filter(
             (pl.col("word").str.len_chars() >= min_word_length)

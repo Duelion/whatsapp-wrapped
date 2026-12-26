@@ -16,7 +16,7 @@
 #wrapped p{color:var(--muted);margin:6px 0 16px}
 #wrapped .card{padding:17px 20px;border:1px solid var(--line);border-radius:14px;background:#17282c;margin:14px 0}
 #wrapped .drop{background:linear-gradient(115deg,#163a34,#17292f);border:1px dashed #4d9f87;text-align:center;padding:24px}
-#wrapped :is(input,select,button,.pick){font:inherit;border-radius:8px;border:1px solid #42595d;color:inherit;padding:9px 13px;max-width:100%;background:#0c181c}
+#wrapped :is(input,textarea,select,button,.pick){font:inherit;border-radius:8px;border:1px solid #42595d;color:inherit;padding:9px 13px;max-width:100%;background:#0c181c}
 #wrapped :is(button,.pick){font-weight:600;cursor:pointer;background:#22383d}
 #wrapped :is(button,.pick):hover{filter:brightness(1.15)}
 #wrapped button:disabled{opacity:.45;cursor:default}
@@ -65,6 +65,9 @@
 <div class="row spread"><span class="tag">✓ Chat imported</span><button class="quiet" id="other">Change chat</button></div>
 <h2>Customize your Wrapped</h2><small id="source" class="file"></small>
 <div class="row" style="margin:16px 0"><label>Year<select id="year"></select></label><label class="grow">Report name<input id="title" class="grow" maxlength="90"></label></div>
+<label for="ignore">Words to ignore in the word cloud (optional)</label>
+<textarea id="ignore" rows="2" style="width:100%;resize:vertical;margin-top:6px" placeholder="e.g. Alex, Sam, coffee" aria-describedby="ignore-help"></textarea>
+<small id="ignore-help">Separate words with commas or new lines. Each word is matched regardless of case. This also filters the top words list and keeps the total word count unchanged.</small>
 <details><summary id="coverage"></summary><p id="quality"></p></details>
 <div class="row spread"><b>Participants</b><div class="row"><button id="all" class="quiet">Select all</button><button class="quiet" id="none">Clear</button><select id="order" aria-label="Sort by"><option>Most messages</option><option>Name</option></select></div></div>
 <div class="list"><table><thead><tr><th>Include</th><th>Messages</th><th>Year share</th><th class="rename" hidden>Report name</th></tr></thead><tbody id="members"></tbody></table></div>
@@ -139,7 +142,7 @@ function reset(){
  chat=current=result=null;times={};errors=[];
  for(const id of ['members','files','metrics','year'])$(id).replaceChildren();
  for(const id of ['resultTitle','selection','source','coverage','quality','merged','finished'])$(id).textContent='';
- $('title').value='';$('preview').removeAttribute('src');$('min').value=1;$('anon').checked=$('rename').checked=false;
+ $('title').value='';$('ignore').value='';$('preview').removeAttribute('src');$('min').value=1;$('anon').checked=$('rename').checked=false;
 }
 async function load(index){
  stage('Reading messages and checking dates…',.75);
@@ -206,7 +209,7 @@ $('year').onchange=changeYear;$('min').oninput=$('order').onchange=$('rename').o
 for(const id of ['all','none'])$(id).onclick=()=>{current.list.forEach(m=>m.checked=id==='all');draw()};
 $('generate').onclick=()=>task('configure',async()=>{
  stage('Calculating statistics…',.08);
- let data=await call('analyze',current.year,selected().map(m=>[m.i,m.alias]),$('title').value,$('anon').checked);
+ let data=await call('analyze',current.year,selected().map(m=>[m.i,m.alias]),$('title').value,$('anon').checked,$('ignore').value);
  if(!data.cached){stage('Drawing charts and member profiles…',.32);await call('desktop')}
  if(!data.static && config.browser.status==='ready')await convert();
  await done(data.cached&&data.static)
