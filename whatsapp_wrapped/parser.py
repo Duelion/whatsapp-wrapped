@@ -169,7 +169,7 @@ def _load_from_zip(zip_path: Path) -> str:
         chat_binary = zf.read(chat_files[0])
 
         # Try different encodings
-        for encoding in ["utf-8", "utf-8-sig", "latin-1", "cp1252"]:
+        for encoding in ["utf-8-sig", "latin-1", "cp1252"]:
             try:
                 return chat_binary.decode(encoding)
             except UnicodeDecodeError:
@@ -180,7 +180,7 @@ def _load_from_zip(zip_path: Path) -> str:
 
 def _load_from_txt(txt_path: Path) -> str:
     """Read chat text from a .txt file."""
-    for encoding in ["utf-8", "utf-8-sig", "latin-1", "cp1252"]:
+    for encoding in ["utf-8-sig", "latin-1", "cp1252"]:
         try:
             return txt_path.read_text(encoding=encoding)
         except UnicodeDecodeError:
@@ -258,23 +258,31 @@ def _parse_timestamp(
     return None
 
 
+def _headers(lines: list[str]):
+    """Group candidate timestamps by export style, without scanning message bodies."""
+    patterns = [re.compile(pattern) for pattern in SYSTEM_MESSAGE_PATTERNS]
+    groups = [[], []]
+    for pos, line in enumerate(lines):
+        index = 0 if line.startswith("[") else 1
+        match = patterns[index].match(line)
+        if match:
+            groups[index].append((pos, match[1]))
+    return groups
+
+
 def _detect_date_order(raw_text: str) -> str:
-    """
-    Detect whether dates are in DD/MM or MM/DD format by analyzing the chat.
+    groups = _headers(raw_text.lstrip("\ufeff").splitlines())
+    return _stamp_order([stamp for _, stamp in max(groups, key=len)])
 
-    Returns:
-        "DD/MM" if day-first format detected
-        "MM/DD" if month-first format detected
-        "ambiguous" if cannot be determined
-    """
-    # Extract all date-like patterns
-    date_pattern = r"(\d{1,2})[-/\.](\d{1,2})[-/\.](\d{2,4})"
-    matches = re.findall(date_pattern, raw_text)
 
+def _stamp_order(stamps: list[str]) -> str:
+    """Use only header dates, skipping ISO years and numbers in the body."""
+    pattern = re.compile(r"^(\d{1,2})[-/.](\d{1,2})[-/.]\d{2,4}\b")
+    matches = (m.groups() for stamp in stamps if (m := pattern.match(stamp)))
     has_first_over_12 = False
     has_second_over_12 = False
 
-    for d1, d2, _year in matches:
+    for d1, d2 in matches:
         d1_int = int(d1)
         d2_int = int(d2)
 
@@ -322,7 +330,12 @@ def _notice_expr() -> pl.Expr:
     marked = raw.str.contains("^" + _MARK)
     clean = raw.str.replace_all(_MARK, "").str.replace_all(r"[ \t]+", " ").str.strip_chars()
     encryption = clean.str.contains(
-        r"^(Messages and calls are end-to-end encrypted|Los mensajes y las llamadas están cifrados)"
+        r"^(?:Messages and calls are end-to-end encrypted"
+        r"(?:\. (?:Only people in this chat|No one outside of this chat)[^.]*"
+        r"(?:\. (?:Tap|Click) (?:for more info|to learn more))?)?"
+        r"|Los mensajes y las llamadas están cifrados de extremo a extremo"
+        r"(?:\. (?:Solo las personas en este chat|Nadie fuera de este chat)[^.]*"
+        r"(?:\. (?:Toca|Haz clic) para (?:obtener )?más información)?)?)\.?$"
     )
     return (encryption | (marked & clean.str.contains(_NOTICE))).fill_null(False)
 
@@ -355,78 +368,46 @@ def _parse_timestamps(values: list[str], formats: list[str]) -> pl.Series:
                      dtype=pl.Datetime)
 
 
-def _records(lines: list[str], index: int, formats: list[str]) -> pl.DataFrame | None:
-    header = re.compile(MESSAGE_PATTERNS[index])
-    event = re.compile(SYSTEM_MESSAGE_PATTERNS[index])
-    stamps, names, bodies, events, positions = [], [], [], [], []
-    for pos, line in enumerate(lines):
-        match = header.match(line) or event.match(line)
-        if match:
-            system = match.re is event
-            positions.append(pos)
-            stamps.append(match[1])
-            names.append("System" if system else match[2].strip())
-            bodies.append(match[2 if system else 3].strip())
-            events.append(system)
-        elif bodies:
-            bodies[-1] += "\n" + line.strip()
-    if not stamps:
-        return None
-    timestamps = _parse_timestamps(stamps, formats)
-    if timestamps.null_count():
-        # Invalid headers belong to the preceding body, including multiline text.
-        previous = None
-        for i, invalid in enumerate(timestamps.is_null()):
-            if not invalid:
-                previous = i
-            elif previous is not None:
-                end = positions[i+1] if i+1 < len(positions) else len(lines)
-                bodies[previous] += "".join("\n" + line.strip() for line in lines[positions[i]:end])
-    df = pl.DataFrame({"timestamp": timestamps, "name": names, "message": bodies,
-                       "is_system": events}).drop_nulls("timestamp")
-    return None if df.is_empty() else df
+def _ordered_formats(stamps: list[str]) -> list[str]:
+    order = _stamp_order(stamps)
+    if order == "ambiguous":
+        return DATE_FORMATS.copy()
+    priority = "mYd" if order == "MM/DD" else "dYm"
+    return sorted(DATE_FORMATS, key=lambda fmt: priority.index(fmt[1]))
 
 
 def parse_chat(raw_text: str) -> pl.DataFrame:
-    """
-    Parse raw WhatsApp chat text into a structured DataFrame.
-
-    Args:
-        raw_text: Raw chat text content
-
-    Returns:
-        DataFrame including timestamp, name, message, message_type and is_system
-    """
-    lines = [line.lstrip("\u200e\u200f") for line in raw_text.splitlines()]
-
-    # Detect date order (DD/MM vs MM/DD) to prioritize correct formats
-    date_order = _detect_date_order(raw_text)
-
-    # Create a local reordered copy of DATE_FORMATS based on detected order
-    date_formats_to_use = DATE_FORMATS.copy()
-
-    if date_order == "DD/MM":
-        # Prioritize DD/MM formats (those starting with %d), keep year-first and ISO formats
-        dd_first = [f for f in DATE_FORMATS if f.startswith("%d")]
-        mm_first = [f for f in DATE_FORMATS if f.startswith("%m")]
-        year_first = [f for f in DATE_FORMATS if f.startswith("%Y")]
-        date_formats_to_use = dd_first + year_first + mm_first
-    elif date_order == "MM/DD":
-        # Prioritize MM/DD formats (those starting with %m), keep year-first and ISO formats
-        mm_first = [f for f in DATE_FORMATS if f.startswith("%m")]
-        dd_first = [f for f in DATE_FORMATS if f.startswith("%d")]
-        year_first = [f for f in DATE_FORMATS if f.startswith("%Y")]
-        date_formats_to_use = mm_first + year_first + dd_first
-    # If ambiguous, keep original order (DD/MM first by default)
-
-    for index in range(len(MESSAGE_PATTERNS)):
-        df = _records(lines, index, date_formats_to_use)
-        if df is not None:
-            break
-    else:
+    """Select the style with the most valid headers, breaking ties by first appearance."""
+    lines = [line.lstrip("\u200e\u200f") for line in raw_text.lstrip("\ufeff").splitlines()]
+    candidates = []
+    for index, group in enumerate(_headers(lines)):
+        if not group:
+            continue
+        stamps = [stamp for _, stamp in group]
+        timestamps = _parse_timestamps(stamps, _ordered_formats(stamps))
+        valid = [pos for (pos, _), ok in zip(group, timestamps.is_not_null(), strict=True) if ok]
+        if valid:
+            candidates.append((len(valid), -valid[0], index, valid, timestamps.drop_nulls()))
+    if not candidates:
         raise ValueError(
             "Could not parse any messages from the chat. The format may not be supported."
         )
+    _, _, index, positions, timestamps = max(candidates)
+    header = re.compile(MESSAGE_PATTERNS[index])
+    event = re.compile(SYSTEM_MESSAGE_PATTERNS[index])
+    names, bodies, events = [], [], []
+    for pos, end in zip(positions, [*positions[1:], len(lines)], strict=True):
+        match = header.match(lines[pos]) or event.match(lines[pos])
+        system = match.re is event
+        names.append("System" if system else match[2].strip())
+        events.append(system)
+        # Invalid headers and pasted excerpts in another format remain authored text.
+        body = match[2 if system else 3].strip()
+        if end > pos + 1:
+            body += "".join("\n" + line.strip() for line in lines[pos + 1:end])
+        bodies.append(body)
+    df = pl.DataFrame({"timestamp": timestamps, "name": names, "message": bodies,
+                       "is_system": events})
 
     # Keep the established display names unless normalization would merge
     # senders (e.g. "Alex!" and "Alex?") or erase an emoji-only name.

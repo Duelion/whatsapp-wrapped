@@ -21,7 +21,7 @@ classifiers = [
     "Topic :: Multimedia :: Graphics :: Presentation",
 ]
 dependencies = [
-    "polars>=1.0.0",
+    "polars>=1.21.0",
     "plotly>=5.14.0",
     "wordcloud>=1.9.0",
     "jinja2>=3.1.0",

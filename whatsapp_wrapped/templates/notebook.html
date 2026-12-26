@@ -79,7 +79,9 @@
 </section>
 <section id="working" hidden aria-live="polite"><span class="tag">In progress</span><h2 id="stage"></h2><progress id="bar"></progress><p id="elapsed"></p></section>
 <section id="done" hidden><div id="completion" class="tag">✓ Your Wrapped is ready</div><h2 id="resultTitle"></h2><div class="row spread card" id="metrics"></div>
-<div class="row"><div class="grow"><img id="preview" alt="Report preview"></div><div class="grow" id="files"></div></div>
+<div class="row"><div class="grow"><img id="preview" alt="Report preview"></div><div class="grow"><div id="files"></div>
+<div id="staticPanel" class="card" aria-live="polite" hidden><b>Static HTML</b>
+<p id="staticStatus"></p><button id="retryStatic" hidden>Retry static report</button></div></div></div>
 <div class="row" style="margin-top:18px"><button id="back">Change settings</button><button id="again">Another chat</button><button class="quiet" id="remove">Delete reports</button></div>
 <p id="finished"></p></section>
 <footer><details><summary>Diagnostics &amp; timings</summary><div id="diag"></div></details>
@@ -100,11 +102,33 @@ function diagnostics(){
  $('diag').replaceChildren(...[config.revision+' · Setup '+config.setup+' s to import',...Object.entries(times).map(([k,v])=>k+' · '+v+' s'),...errors].map(s=>node('div',s)));
 }
 function warn(text){$('problem').hidden=!text;$('problem').textContent=text}
+const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+const disconnected='Colab did not reply. Click Reconnect in Colab, then retry here. If the runtime restarted, run ▶ Start WhatsApp Wrapped again and reselect your export.';
 async function call(action,...args){
- const reply=await google.colab.kernel.invokeFunction('wrapped.run',[action,...args],{});
- const data=reply.data['application/json'];
- if(!data)throw Error('Runtime unavailable. Reconnect and run the start cell again.');
- if(data.error){errors.push(action+' · '+data.kind);diagnostics();throw Error(data.error)}
+ // Retry only reads. A missing response does not mean a write failed.
+ try{return await invoke(action,args)}
+ catch(e){
+  if(e.message!==disconnected||!['browser','static_status','result','read'].includes(action))throw e;
+  await pause(1200);
+  return invoke(action,args)
+ }
+}
+async function invoke(action,args){
+ let timeout, reply;
+ try{
+  reply=await Promise.race([
+   google.colab.kernel.invokeFunction('wrapped.run',[action,...args],{}),
+   new Promise((_,reject)=>{timeout=setTimeout(reject,90000)})
+  ]);
+ }catch{throw Error(disconnected)}
+ finally{clearTimeout(timeout)}
+ const data=reply?.data?.['application/json'];
+ if(!data || typeof data!=='object' || !('value' in data || 'error' in data))throw Error(disconnected);
+ if(data.error){
+  errors.push(action+' · '+data.kind);
+  if(config)diagnostics();
+  throw Error(data.error)
+ }
  return data.value;
 }
 function stage(text,fraction){$('stage').textContent=text; $('bar').value=fraction}
@@ -113,9 +137,13 @@ async function task(fallback,fn){
  const tick=()=>{$('elapsed').textContent=((performance.now()-started)/1000).toFixed(1)+' seconds elapsed'};
  tick();timer=setInterval(tick,250);show('working');
  try{await fn()}catch(e){warn(e.message);show(fallback)}
- finally{busy=false;clearInterval(timer);$('clean').disabled=false}
+ finally{
+  busy=false;clearInterval(timer);$('clean').disabled=false;
+  waitingForStatic=false;
+  if(config?.browser.status==='running')browserStatus(config.browser)
+ }
 }
-let polling, setupTimer, queued;
+let polling, setupTimer, waitingForStatic=false;
 function browserStatus(state){
  config.browser=state;
  const running=state.status==='running', ready=state.status==='ready';
@@ -129,7 +157,16 @@ function browserStatus(state){
    let start=performance.now();
    const tick=()=>{$('running').textContent='◷  '+state.detail+'  ·  '+Math.floor(state.elapsed+(performance.now()-start)/1000)+' s elapsed'};
    tick();setupTimer=setInterval(tick,1000);
-   polling=setTimeout(async()=>{try{browserStatus(await call('browser'))}catch{clearInterval(setupTimer);$('running').textContent='Lost contact with Colab. Reconnect and run the cell again.'}},1600);
+   if(!waitingForStatic)polling=setTimeout(async()=>{
+    if(waitingForStatic)return;
+    try{
+     const next=await call('browser');
+     if(!waitingForStatic)browserStatus(next)
+    }catch(e){
+     if(waitingForStatic)return;
+     clearInterval(setupTimer);$('running').textContent=e.message;
+     config.browser.status='disconnected';$('boot').open=true
+   }},1600);
  }else if(ready)$('boot').open=false;
 }
 function init(opts){
@@ -139,7 +176,7 @@ function init(opts){
  show('import')
 }
 function reset(){
- chat=current=result=null;times={};errors=[];
+ chat=current=result=null;times={};errors=[];$('file').value='';
  for(const id of ['members','files','metrics','year'])$(id).replaceChildren();
  for(const id of ['resultTitle','selection','source','coverage','quality','merged','finished'])$(id).textContent='';
  $('title').value='';$('ignore').value='';$('preview').removeAttribute('src');$('min').value=1;$('anon').checked=$('rename').checked=false;
@@ -170,14 +207,18 @@ function upload(files){
   }catch(e){await call('cancel');throw e}
  })
 }
-$('file').onchange=e=>{upload(Array.from(e.target.files))};
+$('file').onchange=e=>{const files=Array.from(e.target.files);e.target.value='';upload(files)};
 $('choose').onkeydown=e=>{if(['Enter',' '].includes(e.key))$('file').click()};
 $('drop').ondragover=e=>e.preventDefault();$('drop').ondrop=e=>{e.preventDefault();upload(e.dataTransfer.files)};
 $('refresh').onclick=()=>task('import',async()=>{stage('Looking for ZIP and TXT files…',0);init(await call('options'));if(!config.existing.length)warn('Upload a ZIP or TXT using the folder icon in the Colab sidebar, then refresh.')});
 $('use').onclick=()=>task('import',()=>load(Number($('existing').value)));
+function updateTitle(){
+ $('title').value=current.custom??($('anon').checked?'Chat '+current.year:current.title)
+}
+$('title').oninput=()=>{current.custom=$('title').value===current.title?undefined:$('title').value};
+$('anon').onchange=updateTitle;
 function changeYear(){
- if(current)current.custom=$('title').value;
- current=chat.years[+$('year').value];$('title').value=current.custom||current.title;
+ current=chat.years[+$('year').value];updateTitle();
  current.total=current.list.reduce((n,m)=>n+m.count,0);
  const partial=!current.start.endsWith('01-01')||!current.end.endsWith('12-31');
  $('coverage').textContent=current.start+' → '+current.end+(partial?'  ·  Partial calendar year':'')+'  ·  Data checks';
@@ -211,13 +252,42 @@ $('generate').onclick=()=>task('configure',async()=>{
  stage('Calculating statistics…',.08);
  let data=await call('analyze',current.year,selected().map(m=>[m.i,m.alias]),$('title').value,$('anon').checked,$('ignore').value);
  if(!data.cached){stage('Drawing charts and member profiles…',.32);await call('desktop')}
- if(!data.static && config.browser.status==='ready')await convert();
- await done(data.cached&&data.static)
+ if(data.static)await done(true);
+ else await finishReports()
 });
-async function convert(){
- stage('Rendering the static report and preview…',.68);
- try{await call('static')}catch(e){warn('The interactive report is ready. Static rendering failed. Retry below.')}
+async function finishReports(){
+ waitingForStatic=true;
+ clearTimeout(polling);
+ let reason='';
+ try{
+  stage('Waiting for static browser setup…',.62);
+  let state=await call('browser');
+  if(state.status==='failed')state=await call('retry_browser');
+  const deadline=Date.now()+660000;
+  while(state.status==='running' && Date.now()<deadline){
+   browserStatus(state);
+   await pause(1800);
+   state=await call('browser')
+  }
+  browserStatus(state);
+  if(state.status==='ready'){
+   stage('Generating static report…',.76);
+   let status=await call('static');
+   while(status==='running'){
+    await pause(1200);
+    status=await call('static_status')
+   }
+   if(status!=='ready')reason=status==='timeout'?'Static rendering timed out.':'Static rendering stopped before completion.'
+  }else{
+   reason='Static browser setup did not finish. Retry below or run the start cell again.'
+  }
+ }catch(e){
+  if(e.message===disconnected)throw e;
+  reason=e.message
+ }
+ await done(false,reason)
 }
+$('retryStatic').onclick=()=>task('done',finishReports);
 async function download(key){
  const file=result.files[key];if(busy)return;busy=true;warn('');
  try{
@@ -231,38 +301,32 @@ async function download(key){
   const a=node('a','');a.href=url;a.download=file.name;root.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000)
  }catch(e){warn(e.message)}finally{busy=false}
 }
-async function done(cached=false){
- stage('Checking report files…',.95);result=await call('result');times=result.times;diagnostics();
+async function done(cached=false,reason=''){
+ stage('Checking report files…',.95);const updated=await call('result');
+
+ result=updated;times=result.times;diagnostics();
  $('resultTitle').textContent=result.title;
  $('metrics').replaceChildren(...[['Messages',result.messages],['Members',result.people],['Words',result.words],['Daily average',result.daily]].map(([k,v])=>{let d=node('div','');d.append(node('b',num(v),'value'),node('small',k));return d}));
  $('completion').textContent=result.files.static?'✓ Your Wrapped is ready':'✓ Interactive report ready';
  $('preview').parentElement.hidden=!result.preview;
  $('preview').hidden=!result.preview;if(result.preview)$('preview').src='data:image/jpeg;base64,'+result.preview;
  $('files').replaceChildren();
- for(const [key,label,info] of [['desktop','Interactive HTML','Explore charts offline in a desktop browser.'],['static','Static HTML','Fixed layout. Zoom and pan on a phone.'],['zip','Download both as ZIP','']]){
+ for(const [key,label,info] of [['desktop','Download interactive HTML','Explore charts offline in a desktop browser.'],['static','Download static HTML','No JavaScript needed. Zoom and pan on a phone or tablet.'],['zip','Download both as ZIP','']]){
   let f=result.files[key];if(!f)continue;
-  $('files').append(button(label+' ↓  ·  '+Math.ceil(f.size/1024)+' KB',()=>download(key),key==='zip'?'primary':''),node('p',info))
+  $('files').append(button(label+' ↓  ·  '+Math.ceil(f.size/1024)+' KB',()=>download(key),key==='static'?'primary':''),node('p',info))
  }
+ $('staticPanel').hidden=!!result.files.static;
  if(!result.files.static){
-  const pending=config.browser.status==='running';
-  $('files').append(node('p',pending?'Your interactive file is ready. Static rendering will start after browser setup.':'Static report unavailable. Check setup above.'));
-  if(pending){
-    clearInterval(queued);queued=setInterval(()=>{
-      if(config.browser.status==='running'||busy)return;
-      clearInterval(queued);
-      if(!$('done').hidden&&config.browser.status==='failed')warn('Browser setup failed. Your interactive file is ready. Run the start cell again to retry.');
-      if(!$('done').hidden&&config.browser.status==='ready')task('done',async()=>{await convert();await done()});
-    },1500);
-  }
-  if(!pending)$('files').append(button('Retry static report',()=>{if(config.browser.status==='running')return warn('Browser installation is still running.');task('done',async()=>{await convert();await done()})}));
-}
- $('finished').textContent=(cached?'Reused unchanged reports':'Completed')+' in '+((performance.now()-started)/1000).toFixed(1)+' s · Download before ending your runtime.';
+  $('staticStatus').textContent=reason||'Static report unavailable. Retry below.';
+  $('retryStatic').hidden=false
+ }
+ $('finished').textContent=(cached?'Reused unchanged reports':result.files.static?'Completed':'Interactive ready')+' in '+((performance.now()-started)/1000).toFixed(1)+' s · Download before ending your runtime.';
  show('done')
 }
 $('back').onclick=()=>{warn('');show('configure')};
 $('other').onclick=$('again').onclick=()=>{warn('');show('import')};
 $('remove').onclick=()=>task('done',async()=>{stage('Removing reports…',0);await call('delete_reports');result=null;$('preview').removeAttribute('src');show('configure')});
 $('clean').onclick=()=>{if(confirm('Remove uploads and reports created by this app and clear the selection? Existing runtime files and local downloads are kept.'))task('import',async()=>{stage('Clearing session…',0);const opts=await call('clear');reset();init(opts)})};
-try{init(await call('options'))}catch(e){warn('Reconnect to Colab and run the start cell again. '+e.message)}
+try{init(await call('options'))}catch(e){warn(e.message)}
 })()
 </script>

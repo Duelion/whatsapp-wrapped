@@ -154,7 +154,7 @@ def generate_full_report(
 
     Args:
         chat_file: Path to the WhatsApp export (.zip or .txt)
-        output_dir: Directory for output files (optional)
+        output_dir: Output directory or explicit HTML path (default: current directory)
         year_filter: Filter messages to a specific year (optional)
         min_messages: Minimum messages per user to include
         report_name: Custom name for the report file (optional, defaults to chat filename)
@@ -170,16 +170,13 @@ def generate_full_report(
     # Generate all report data
     report_data = _generate_report_data(chat_file, year_filter, min_messages, quiet)
 
-    # Determine output paths
-    if output_dir is None:
-        output_dir = Path.cwd()
+    destination = Path(output_dir) if output_dir is not None else Path.cwd()
+    if not destination.is_dir() and destination.suffix.lower() in {".html", ".htm"}:
+        html_path = destination
     else:
-        output_dir = Path(output_dir)
-        output_dir.mkdir(parents=True, exist_ok=True)
-
-    stem = _report_stem(chat_file, report_name)
-    html_path = output_dir / f"{stem}_report.html"
-    static_path = output_dir / f"{stem}_report_static.html" if generate_static else None
+        html_path = destination / f"{_report_stem(chat_file, report_name)}_report.html"
+    html_path.parent.mkdir(parents=True, exist_ok=True)
+    static_path = html_path.with_name(f"{html_path.stem}_static.html") if generate_static else None
 
     _write_report(report_data, html_path, report_name, fixed_layout, quiet)
     del report_data
@@ -305,6 +302,14 @@ Examples:
             fixed_layout=args.fixed_layout,
             quiet=args.quiet,
         )
+
+        if args.static and static_path is None:
+            print(
+                f"Static report failed. Only {html_path} was generated. "
+                "Any existing static file is from a previous run.",
+                file=sys.stderr,
+            )
+            sys.exit(1)
 
         if not args.quiet:
             print()
