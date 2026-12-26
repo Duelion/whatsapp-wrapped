@@ -29,6 +29,7 @@ def test_view_reuse_escapes_titles_and_builds_only_visible_charts(monkeypatch):
     for html in (desktop, fixed):
         assert '<script src="https://cdn.plot.ly/' not in html
         assert html.count("plotly.js v") == 1
+        assert ".svg-container > svg.main-svg" in html
         assert html.count('class="plotly-graph-div"') == 7
 
 

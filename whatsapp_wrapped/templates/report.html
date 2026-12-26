@@ -1393,6 +1393,13 @@
             }
         }
         {% endif %}
+        /* Plotly injects this rule at runtime. WebKit serialization drops
+           CSSOM-only rules, so keep annotation layers aligned in static HTML. */
+        .plotly-graph-div .svg-container > svg.main-svg {
+            position: absolute;
+            top: 0;
+            left: 0;
+        }
         section { scroll-margin-top: 24px }
         .intro { margin: 1.4rem auto 1rem; color: #d4d4df; font-size: 1.2rem }
         .intro b, .terms b { color: #5eead4 }
