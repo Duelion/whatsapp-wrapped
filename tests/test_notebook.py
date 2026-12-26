@@ -1,5 +1,6 @@
 import base64
 from datetime import datetime
+from unittest.mock import Mock
 from zipfile import ZipFile
 
 import pytest
@@ -15,7 +16,7 @@ EXPORT = (
 
 
 def test_upload_merge_cache_cleanup_and_existing_file(tmp_path):
-    app = Session(tmp_path, "test", 2, True)
+    app = Session(tmp_path, "test", 2, Mock())
     other = tmp_path / "other.txt"
     other.write_bytes(EXPORT)
     assert app.options()["existing"] == ["other.txt"]
@@ -70,3 +71,37 @@ def test_mixed_timestamps_preserve_invalid_continuations():
     assert rows.height == 2
     assert rows["message"][0] == "hi\n[bad] Sam: continuation\nmore"
     assert rows["timestamp"][1] == datetime(2026, 1, 24, 14, 5)
+
+
+def test_setup_progress_reports_actual_stages_and_percentages(monkeypatch):
+    from whatsapp_wrapped import browser_setup as setup
+
+    probe = Mock(side_effect=[RuntimeError("not installed"), None])
+    install = Mock()
+    monkeypatch.setattr(setup, "_installed", probe)
+    monkeypatch.setattr(setup.BrowserSetup, "_install", install)
+    job = setup.BrowserSetup([["Import ready", 1]])
+    job.worker.join(timeout=2)
+    report = job.snapshot()
+    assert report["status"] == "ready"
+    assert [name for name, _ in report["stages"]] == [
+        "Import ready",
+        "Install Linux libraries",
+        "Download WebKit",
+        "Verify browser launch",
+    ]
+    assert setup.installer_event("|====|  40% of 98.3 MiB").endswith("40% of 98.3 MiB")
+    assert setup.installer_event("arbitrary output") is None
+    assert probe.call_count == 2
+
+
+def test_ready_browser_skips_installation(monkeypatch):
+    from whatsapp_wrapped import browser_setup as setup
+
+    monkeypatch.setattr(setup, "_installed", lambda: None)
+    install = Mock()
+    monkeypatch.setattr(setup.BrowserSetup, "_install", install)
+    job = setup.BrowserSetup([])
+    job.worker.join(timeout=2)
+    assert job.status == "ready"
+    install.assert_not_called()

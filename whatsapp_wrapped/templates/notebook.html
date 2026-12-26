@@ -34,7 +34,7 @@
 #wrapped :is(td,th):first-child{text-align:left}
 #wrapped th{position:sticky;top:0;background:#1d3337;color:#c0d1d3}
 #wrapped td input[type=text]{width:100%;min-width:100px;padding:5px 8px}
-#wrapped .list{max-height:340px;overflow:auto;margin:9px 0 16px;border-radius:10px;border:1px solid var(--line)}
+#wrapped .list{max-height:418px;overflow:auto;margin:9px 0 16px;border-radius:10px;border:1px solid var(--line)}
 #wrapped .warn{color:#ffcf86}
 #wrapped progress{accent-color:var(--mint);width:100%;height:14px}
 #wrapped img{width:100%;display:block;border-radius:10px}
@@ -45,13 +45,19 @@
 </style>
 <header><div class="logo"><svg viewBox="0 0 32 32" fill="none"><path fill="#70ebbd" d="M2 15a14 14 0 1 1 7 12L2 30l2-8z"/><path d="M9 16v2m5-8v12m5-9v6m5-8v6" stroke="#102b29" stroke-width="3" stroke-linecap="round"/></svg>WhatsApp Wrapped</div>
 <div class="steps"><b>01 Import</b><b>02 Customize</b><b>03 Download</b></div></header>
+<details id="boot" open style="margin:0;padding:14px 28px;border-bottom:1px solid #304347">
+<summary id="headline" aria-live="polite">Connecting to the Python runtime…</summary>
+<div id="checklist" style="margin-top:8px;line-height:1.8"></div>
+<div id="running" class="warn"></div><small id="hint"></small>
+</details>
 <div id="problem" role="alert" hidden></div>
 <section id="import">
 <div class="tag">Your year in conversation</div><h2>Choose a chat</h2>
 <p>Use a WhatsApp export without media. Your file is processed in this Google Colab runtime.</p>
 <div class="card drop" id="drop"><label class="pick primary" tabindex="0" role="button" id="choose">Choose ZIP or TXT<input id="file" type="file" accept=".zip,.txt" hidden></label>
 <div style="margin-top:10px"><small>or drop one export here &nbsp; · &nbsp; Up to 256 MiB</small></div></div>
-<div id="reuse" hidden><small>Already in this runtime</small><div class="row"><select aria-label="Existing export" id="existing" class="grow"></select><button id="use">Use selected file</button></div></div>
+<div class="row spread"><small>Using Colab’s Files sidebar?</small><button class="quiet" id="refresh">Refresh runtime files ↻</button></div>
+<div id="reuse" hidden><small>Select a ZIP or TXT already in this runtime</small><div class="row"><select aria-label="Existing export" id="existing" class="grow"></select><button id="use">Use selected file</button></div></div>
 <details><summary>How to export a chat</summary><p><b>iPhone</b> · Open the chat, tap the name at the top, then Export Chat → Without Media.<br><b>Android</b> · Open the chat, tap ⋮ → More → Export chat → Without media. Save the file to this device.</p></details>
 <details><summary>Privacy and storage</summary><p>Only import chats you can process. Downloads contain personal information. Clearing notebook output leaves runtime files in place. Use Clear session below to remove this app’s uploads and reports. Existing files you selected are left untouched. Download your reports before disconnecting and deleting the runtime.</p></details>
 </section>
@@ -88,7 +94,7 @@ function show(id){
  root.querySelectorAll('.steps b').forEach((el,i)=>el.classList.toggle('active',i===['import','configure','done'].indexOf(id)));
 }
 function diagnostics(){
- $('diag').replaceChildren(...['dev @ '+config.revision+' · Setup '+config.setup+' s',...Object.entries(times).map(([k,v])=>k+' · '+v+' s'),...errors].map(s=>node('div',s)));
+ $('diag').replaceChildren(...['dev @ '+config.revision+' · Setup '+config.setup+' s to import',...Object.entries(times).map(([k,v])=>k+' · '+v+' s'),...errors].map(s=>node('div',s)));
 }
 function warn(text){$('problem').hidden=!text;$('problem').textContent=text}
 async function call(action,...args){
@@ -106,8 +112,25 @@ async function task(fallback,fn){
  try{await fn()}catch(e){warn(e.message);show(fallback)}
  finally{busy=false;clearInterval(timer);$('clean').disabled=false}
 }
+let polling, setupTimer;
+function browserStatus(state){
+ config.browser=state;
+ const running=state.status==='running', ready=state.status==='ready';
+ clearTimeout(polling);clearInterval(setupTimer);
+ $('checklist').replaceChildren(...state.stages.map(([label,secs])=>node('div','✓  '+label+'  ·  '+secs+' s')));
+ const total=state.stages.reduce((a,s)=>a+s[1],0);
+ $('headline').textContent=running?'Import is ready · Browser setup in progress':ready?'Setup complete · '+total.toFixed(1)+' s':'Desktop ready · Browser setup failed';
+ $('running').textContent=ready?'':state.detail;
+ $('hint').textContent=running?'You can choose your chat now. Static reports need the browser.':ready?'Interactive and static reports are available.':'Run the start cell again to retry installation. You can still generate an interactive report.';
+ if(running){
+   let start=performance.now();
+   const tick=()=>{$('running').textContent='◷  '+state.detail+'  ·  '+Math.floor(state.elapsed+(performance.now()-start)/1000)+' s elapsed'};
+   tick();setupTimer=setInterval(tick,1000);
+   polling=setTimeout(async()=>{try{browserStatus(await call('browser'))}catch{clearInterval(setupTimer);$('running').textContent='Lost contact with Colab. Reconnect and run the cell again.'}},1600);
+ }else if(ready)$('boot').open=false;
+}
 function init(opts){
- config=opts;diagnostics();$('reuse').hidden=!opts.existing.length;
+ config=opts;browserStatus(opts.browser);diagnostics();$('reuse').hidden=!opts.existing.length;
  $('existing').replaceChildren(new Option('Choose a runtime file…',''),...opts.existing.map((n,i)=>new Option(n,i)));
  $('use').disabled=true;$('existing').onchange=()=>{$('use').disabled=$('existing').value===''};
  show('import')
@@ -144,9 +167,10 @@ function upload(files){
   }catch(e){await call('cancel');throw e}
  })
 }
-$('file').onchange=e=>{upload(e.target.files);e.target.value=''};
+$('file').onchange=e=>{upload(Array.from(e.target.files))};
 $('choose').onkeydown=e=>{if(['Enter',' '].includes(e.key))$('file').click()};
 $('drop').ondragover=e=>e.preventDefault();$('drop').ondrop=e=>{e.preventDefault();upload(e.dataTransfer.files)};
+$('refresh').onclick=()=>task('import',async()=>{stage('Looking for ZIP and TXT files…',0);init(await call('options'));if(!config.existing.length)warn('Upload a ZIP or TXT using the folder icon in the Colab sidebar, then refresh.')});
 $('use').onclick=()=>task('import',()=>load(Number($('existing').value)));
 function changeYear(){
  if(current)current.custom=$('title').value;
@@ -184,7 +208,7 @@ $('generate').onclick=()=>task('configure',async()=>{
  stage('Calculating statistics…',.08);
  let data=await call('analyze',current.year,selected().map(m=>[m.i,m.alias]),$('title').value,$('anon').checked);
  if(!data.cached){stage('Drawing charts and member profiles…',.32);await call('desktop')}
- if(!data.static&&config.webkit)await convert();
+ if(!data.static && config.browser.status==='ready')await convert();
  await done(data.cached&&data.static)
 });
 async function convert(){
@@ -214,7 +238,18 @@ async function done(cached=false){
   let f=result.files[key];if(!f)continue;
   $('files').append(button(label+' ↓  ·  '+Math.ceil(f.size/1024)+' KB',()=>download(key),key==='zip'?'primary':''),node('p',info))
  }
- if(!result.files.static)$('files').append(button('Retry static report',()=>task('done',async()=>{await convert();await done()})));
+ if(!result.files.static){
+  const pending=config.browser.status==='running';
+  $('files').append(node('p',pending?'Your interactive file is ready. Static rendering will start after browser setup.':'Static report unavailable. Check setup above.'));
+  if(pending){
+    const wait=setInterval(()=>{
+      if(config.browser.status==='running'||busy)return;
+      clearInterval(wait);
+      if(!$('done').hidden&&config.browser.status==='ready')task('done',async()=>{await convert();await done()});
+    },1500);
+  }
+  $('files').append(button('Retry static report',()=>{if(config.browser.status==='running')return warn('Browser installation is still running.');task('done',async()=>{await convert();await done()})}));
+}
  $('finished').textContent=(cached?'Reused unchanged reports':'Completed')+' in '+((performance.now()-started)/1000).toFixed(1)+' s · Download before ending your runtime.';
  show('done')
 }

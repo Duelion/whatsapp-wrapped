@@ -13,7 +13,7 @@ CHUNK = 768 * 1024
 
 
 class Session:
-    def __init__(self, root: Path, revision: str, setup: float, webkit: bool):
+    def __init__(self, root: Path, revision: str, setup: float, webkit):
         self.root = root
         self.revision = revision
         self.setup = setup
@@ -38,7 +38,7 @@ class Session:
             "existing": [p.name for p in self.existing],
             "revision": self.revision,
             "setup": round(self.setup, 2),
-            "webkit": self.webkit,
+            "browser": self.webkit.snapshot(),
         }
 
     def start(self, name, size):
@@ -206,6 +206,8 @@ class Session:
             return {"data": base64.b64encode(f.read(CHUNK)).decode()}
 
     def dispatch(self, action, *args):
+        if action == "browser":
+            return self.webkit.snapshot()
         if action not in {
             "options",
             "start",
