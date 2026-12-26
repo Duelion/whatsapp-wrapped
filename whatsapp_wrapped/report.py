@@ -15,6 +15,16 @@ from .charts import (
 )
 from .parser import ChatMetadata
 
+ATTACHMENTS = {
+    "image": "Photos",
+    "video": "Videos",
+    "sticker": "Stickers",
+    "gif": "GIFs",
+    "audio": "Audio",
+    "document": "Documents",
+    "contact": "Contacts",
+}
+
 REPORT_CHARTS = (
     "wordcloud",
     "top_users",
@@ -75,7 +85,10 @@ def render_report(
     if not quiet:
         print("[*] Rendering HTML report...")
 
+    counts = dict(report_data.analytics.message_type_counts.iter_rows())
     return template.render(
+        attachment_labels={k: v for k, v in ATTACHMENTS.items() if counts.get(k)},
+        attachment_counts=counts,
         metadata=report_data.metadata,
         analytics=report_data.analytics,
         charts=report_data.charts_html,

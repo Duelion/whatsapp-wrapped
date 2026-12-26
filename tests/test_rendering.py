@@ -66,3 +66,21 @@ def test_static_export_uses_an_independent_loop(tmp_path, notebook, monkeypatch)
     with pytest.raises(ValueError, match="different"):
         snapshot.generate_static_html(source, source)
     assert source.read_text(encoding="utf8") == "original"
+
+
+def test_stickers_share_attachment_summary_and_profile_counts():
+    rows = parse_chat(
+        "24/01/2026, 10:01 - Pat: sticker omitted\n"
+        "24/01/2026, 10:02 - Pat: sticker omitted\n"
+        "24/01/2026, 10:03 - Lee: nice sticker\n"
+        "24/01/2026, 10:04 - Lee: photo omitted"
+    )
+    data = prepare_report(analyze_chat(rows), get_chat_metadata(rows), quiet=True)
+    html = render_report(data, fixed_layout=True, quiet=True)
+    assert "Total Stickers" not in html
+    assert html.count('class="media-counts"') == 3
+    assert html.count("Stickers <b>2</b>") == 2
+    assert html.count("Stickers <b>0</b>") == 1
+    assert html.count("Photos <b>1</b>") == 2
+    assert "Videos <b>" not in html
+    assert data.analytics.total_attachments == 3
