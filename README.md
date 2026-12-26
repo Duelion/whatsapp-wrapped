@@ -106,7 +106,7 @@ Generated reports contain personal information and can load remote fonts and cha
 
 See [Chat analysis and report generation](ANALYSIS.md) for metric definitions, filtering rules and the reusable Python API.
 
-This branch's Colab link and setup cell both target `dev`. Check the revision printed by Step 1. Before releasing to main, change both references to `main`. Restart the runtime when switching revisions.
+This branch's Colab link and setup cell both target `dev`. Run the single setup cell. Open Diagnostics & timings to check the revision and elapsed times. Select a ZIP or TXT, customize the year and participants, then download either HTML or both as a ZIP. Clear session removes only this app’s files. Runtime files selected for reuse remain in place. Before releasing to main, change both references to `main`. Restart the runtime when switching revisions.
 
 Use `uv run --locked pytest` and `uv run --locked ruff check whatsapp_wrapped tests`. The project selects Python 3.12 for the locked dependencies. Tests generate a synthetic export and never require private chats.
 

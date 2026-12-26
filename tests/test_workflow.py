@@ -75,13 +75,13 @@ def test_notebook_setup_stops_on_failure(monkeypatch):
 
     notebook = Path(__file__).parents[1] / "whatsapp_wrapped.ipynb"
     cells = json.loads(notebook.read_text(encoding="utf8"))["cells"]
-    setup, upload, configure = [
+    [setup] = [
         compile("".join(cell["source"]), notebook.name, "exec")
         for cell in cells
         if cell["cell_type"] == "code"
     ]
 
-    def fail(command, *, check, timeout):
+    def fail(command, *, check, timeout, **kwargs):
         assert check and timeout > 0
         raise subprocess.CalledProcessError(1, command)
 
@@ -91,6 +91,3 @@ def test_notebook_setup_stops_on_failure(monkeypatch):
     with pytest.raises(subprocess.CalledProcessError):
         exec(setup, state)
     assert not state["ready"]
-    exec(upload, state)
-    exec(configure, state)
-    assert state["chat"] is None

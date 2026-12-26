@@ -1,0 +1,227 @@
+<div id="wrapped">
+<style>
+#wrapped{--mint:#70ebbd;--muted:#afc4c3;--line:#304347;color:#f5faf9;background:#101c20;border:1px solid var(--line);border-radius:20px;max-width:850px;margin:12px auto;font:14px/1.55 system-ui,sans-serif;overflow:hidden;color-scheme:dark}
+#wrapped *{box-sizing:border-box}
+#wrapped header,#wrapped footer,#wrapped .row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+#wrapped header,#wrapped footer{padding:18px 28px;justify-content:space-between;background:#15262a}
+#wrapped header{border-bottom:1px solid var(--line)}
+#wrapped footer{border-top:1px solid var(--line);font-size:12px}
+#wrapped .logo{display:inline-flex;gap:10px;align-items:center;font-size:17px;font-weight:700;letter-spacing:-.5px}
+#wrapped .logo svg{width:30px;height:30px}
+#wrapped .steps{display:flex;gap:18px;color:#99aeb1;font-size:13px}
+#wrapped .steps b.active,#wrapped .tag,#wrapped summary,#wrapped .accent{color:var(--mint)}
+#wrapped .tag{font-size:11px;letter-spacing:2px;font-weight:750;text-transform:uppercase}
+#wrapped section{padding:26px 30px}
+#wrapped h2{font-size:28px;line-height:1.15;letter-spacing:-.8px;margin:7px 0 10px;color:#fff}
+#wrapped p{color:var(--muted);margin:6px 0 16px}
+#wrapped .card{padding:17px 20px;border:1px solid var(--line);border-radius:14px;background:#17282c;margin:14px 0}
+#wrapped .drop{background:linear-gradient(115deg,#163a34,#17292f);border:1px dashed #4d9f87;text-align:center;padding:24px}
+#wrapped :is(input,select,button,.pick){font:inherit;border-radius:8px;border:1px solid #42595d;color:inherit;padding:9px 13px;max-width:100%;background:#0c181c}
+#wrapped :is(button,.pick){font-weight:600;cursor:pointer;background:#22383d}
+#wrapped :is(button,.pick):hover{filter:brightness(1.15)}
+#wrapped button:disabled{opacity:.45;cursor:default}
+#wrapped .primary{background:var(--mint);color:#0b2c26;border:1px solid var(--mint);display:inline-block}
+#wrapped .quiet{padding:4px 8px;border:0;background:none;color:var(--mint);font-size:13px}
+#wrapped small{color:var(--muted);font-size:12px}
+#wrapped label:not(.pick){display:flex;gap:7px;align-items:center}
+#wrapped input[type=checkbox]{accent-color:var(--mint);width:16px;height:16px;cursor:pointer}
+#wrapped .grow{flex:1;min-width:160px}
+#wrapped .spread{justify-content:space-between}
+#wrapped details{margin:10px 0}
+#wrapped summary{cursor:pointer;font-weight:600}
+#wrapped table{width:100%;border-collapse:collapse;font-size:13px;line-height:1.3;color:inherit}
+#wrapped th,#wrapped td{padding:7px 9px;text-align:right;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}
+#wrapped :is(td,th):first-child{text-align:left}
+#wrapped th{position:sticky;top:0;background:#1d3337;color:#c0d1d3}
+#wrapped td input[type=text]{width:100%;min-width:100px;padding:5px 8px}
+#wrapped .list{max-height:340px;overflow:auto;margin:9px 0 16px;border-radius:10px;border:1px solid var(--line)}
+#wrapped .warn{color:#ffcf86}
+#wrapped progress{accent-color:var(--mint);width:100%;height:14px}
+#wrapped img{width:100%;display:block;border-radius:10px}
+#wrapped [hidden]{display:none!important}
+#wrapped #problem{padding:10px 28px;background:#4d332c;color:#fff1de}
+#wrapped .file{overflow-wrap:anywhere}
+#wrapped .value{display:block;color:var(--mint);font-size:21px;font-weight:bold}
+</style>
+<header><div class="logo"><svg viewBox="0 0 32 32" fill="none"><path fill="#70ebbd" d="M2 15a14 14 0 1 1 7 12L2 30l2-8z"/><path d="M9 16v2m5-8v12m5-9v6m5-8v6" stroke="#102b29" stroke-width="3" stroke-linecap="round"/></svg>WhatsApp Wrapped</div>
+<div class="steps"><b>01 Import</b><b>02 Customize</b><b>03 Download</b></div></header>
+<div id="problem" role="alert" hidden></div>
+<section id="import">
+<div class="tag">Your year in conversation</div><h2>Choose a chat</h2>
+<p>Use a WhatsApp export without media. Your file is processed in this Google Colab runtime.</p>
+<div class="card drop" id="drop"><label class="pick primary" tabindex="0" role="button" id="choose">Choose ZIP or TXT<input id="file" type="file" accept=".zip,.txt" hidden></label>
+<div style="margin-top:10px"><small>or drop one export here &nbsp; · &nbsp; Up to 256 MiB</small></div></div>
+<div id="reuse" hidden><small>Already in this runtime</small><div class="row"><select aria-label="Existing export" id="existing" class="grow"></select><button id="use">Use selected file</button></div></div>
+<details><summary>How to export a chat</summary><p><b>iPhone</b> · Open the chat, tap the name at the top, then Export Chat → Without Media.<br><b>Android</b> · Open the chat, tap ⋮ → More → Export chat → Without media. Save the file to this device.</p></details>
+<details><summary>Privacy and storage</summary><p>Only import chats you can process. Downloads contain personal information. Clearing notebook output leaves runtime files in place. Use Clear session below to remove this app’s uploads and reports. Existing files you selected are left untouched. Download your reports before disconnecting and deleting the runtime.</p></details>
+</section>
+<section id="configure" hidden>
+<div class="row spread"><span class="tag">✓ Chat imported</span><button class="quiet" id="other">Change chat</button></div>
+<h2>Customize your Wrapped</h2><small id="source" class="file"></small>
+<div class="row" style="margin:16px 0"><label>Year<select id="year"></select></label><label class="grow">Report name<input id="title" class="grow" maxlength="90"></label></div>
+<details><summary id="coverage"></summary><p id="quality"></p></details>
+<div class="row spread"><b>Participants</b><div class="row"><button id="all" class="quiet">Select all</button><button class="quiet" id="none">Clear</button><select id="order" aria-label="Sort by"><option>Most messages</option><option>Name</option></select></div></div>
+<div class="list"><table><thead><tr><th>Include</th><th>Messages</th><th>Year share</th><th class="rename" hidden>Report name</th></tr></thead><tbody id="members"></tbody></table></div>
+<details><summary>Names, merging and minimum activity</summary>
+<div class="row" style="margin:12px 0"><label>Minimum messages <input type="number" min="1" value="1" id="min" style="width:90px"></label>
+<label><input type="checkbox" id="rename">Edit names</label><label><input id="anon" type="checkbox">Hide participant names</label></div>
+<small>Give members the same display name to merge their statistics. Hidden names become Member 01, Member 02 and so on. Review the title and word cloud for identifying text before sharing.</small></details>
+<div class="row spread card"><div><b id="selection"></b><div class="warn" id="merged"></div></div><button class="primary" id="generate">Generate my Wrapped →</button></div>
+</section>
+<section id="working" hidden aria-live="polite"><span class="tag">In progress</span><h2 id="stage"></h2><progress id="bar"></progress><p id="elapsed"></p></section>
+<section id="done" hidden><div class="tag">✓ Your Wrapped is ready</div><h2 id="resultTitle"></h2><div class="row spread card" id="metrics"></div>
+<div class="row"><div class="grow"><img id="preview" alt="Report preview"></div><div class="grow" id="files"></div></div>
+<div class="row" style="margin-top:18px"><button id="back">Change settings</button><button id="again">Another chat</button><button class="quiet" id="remove">Delete reports</button></div>
+<p id="finished"></p></section>
+<footer><details><summary>Diagnostics &amp; timings</summary><div id="diag"></div></details>
+<button class="quiet" id="clean">Clear session</button></footer>
+</div>
+<script>
+(async()=>{
+const root=document.getElementById('wrapped'), $=id=>root.querySelector('#'+id);
+let config, chat, current, result, busy=false, started, timer, times={}, errors=[];
+const num=n=>n.toLocaleString('en-US');
+function node(tag,text,cls=''){const el=document.createElement(tag); el.textContent=text; el.className=cls;return el}
+function button(text,fn,cls){let b=node('button',text,cls);b.onclick=fn;return b}
+function show(id){
+ for(const s of root.querySelectorAll('section')) s.hidden=s.id!==id;
+ root.querySelectorAll('.steps b').forEach((el,i)=>el.classList.toggle('active',i===['import','configure','done'].indexOf(id)));
+}
+function diagnostics(){
+ $('diag').replaceChildren(...['dev @ '+config.revision+' · Setup '+config.setup+' s',...Object.entries(times).map(([k,v])=>k+' · '+v+' s'),...errors].map(s=>node('div',s)));
+}
+function warn(text){$('problem').hidden=!text;$('problem').textContent=text}
+async function call(action,...args){
+ const reply=await google.colab.kernel.invokeFunction('wrapped.run',[action,...args],{});
+ const data=reply.data['application/json'];
+ if(!data)throw Error('Runtime unavailable. Reconnect and run the start cell again.');
+ if(data.error){errors.push(action+' · '+data.kind);diagnostics();throw Error(data.error)}
+ return data.value;
+}
+function stage(text,fraction){$('stage').textContent=text; $('bar').value=fraction}
+async function task(fallback,fn){
+ if(busy)return;busy=true;warn('');$('clean').disabled=true;started=performance.now();
+ const tick=()=>{$('elapsed').textContent=((performance.now()-started)/1000).toFixed(1)+' seconds elapsed'};
+ tick();timer=setInterval(tick,250);show('working');
+ try{await fn()}catch(e){warn(e.message);show(fallback)}
+ finally{busy=false;clearInterval(timer);$('clean').disabled=false}
+}
+function init(opts){
+ config=opts;diagnostics();$('reuse').hidden=!opts.existing.length;
+ $('existing').replaceChildren(new Option('Choose a runtime file…',''),...opts.existing.map((n,i)=>new Option(n,i)));
+ $('use').disabled=true;$('existing').onchange=()=>{$('use').disabled=$('existing').value===''};
+ show('import')
+}
+function reset(){
+ chat=current=result=null;times={};errors=[];
+ for(const id of ['members','files','metrics','year'])$(id).replaceChildren();
+ for(const id of ['resultTitle','selection','source','coverage','quality','merged','finished'])$(id).textContent='';
+ $('title').value='';$('preview').removeAttribute('src');$('min').value=1;$('anon').checked=$('rename').checked=false;
+}
+async function load(index){
+ stage('Reading messages and checking dates…',.75);
+ const input=await call('load',index); reset();chat=input;times=input.times;diagnostics();
+ $('source').textContent=input.filename+'  ·  '+input.years.length+' years available';
+ $('year').replaceChildren(...input.years.map((year,i)=>new Option(year.year,i)));
+ for(const y of input.years)y.list=y.members.map(([name,count],i)=>({name,count,i,checked:true,alias:''}));
+ changeYear();show('configure')
+}
+function upload(files){
+ const file=files[0];
+ if(files.length!==1||!file)return warn('Choose exactly one ZIP or TXT.');
+ task('import',async()=>{
+  stage('Starting upload…',0);
+  await call('start',file.name,file.size);
+  try{
+   const size=768*1024;
+   for(let off=0;off<file.size;off+=size){
+    const bytes=new Uint8Array(await file.slice(off,off+size).arrayBuffer());
+    let body='';for(let i=0;i<bytes.length;i+=8192)body+=String.fromCharCode(...bytes.subarray(i,i+8192));
+    await call('append',off,btoa(body));const f=(off+bytes.length)/file.size;
+    stage('Uploading '+(file.size/1048576).toFixed(1)+' MiB · '+Math.round(f*100)+'%',f*.7)
+   }
+   await load(null)
+  }catch(e){await call('cancel');throw e}
+ })
+}
+$('file').onchange=e=>{upload(e.target.files);e.target.value=''};
+$('choose').onkeydown=e=>{if(['Enter',' '].includes(e.key))$('file').click()};
+$('drop').ondragover=e=>e.preventDefault();$('drop').ondrop=e=>{e.preventDefault();upload(e.dataTransfer.files)};
+$('use').onclick=()=>task('import',()=>load(Number($('existing').value)));
+function changeYear(){
+ if(current)current.custom=$('title').value;
+ current=chat.years[+$('year').value];$('title').value=current.custom||current.title;
+ current.total=current.list.reduce((n,m)=>n+m.count,0);
+ const partial=!current.start.endsWith('01-01')||!current.end.endsWith('12-31');
+ $('coverage').textContent=current.start+' → '+current.end+(partial?'  ·  Partial calendar year':'')+'  ·  Data checks';
+ $('quality').textContent=num(current.records)+' records, '+num(current.records-current.total)+' excluded including '+current.empty+' empty records. Dates reflect the first and last messages in this year.';
+ draw()
+}
+function eligible(m){return m.count>=Math.max(1,+$('min').value)}
+function selected(){return current.list.filter(m=>m.checked&&eligible(m))}
+function summary(){
+ let list=selected(),people=new Set(list.map(m=>m.alias.trim()||m.name)).size;
+ $('selection').textContent=num(list.reduce((s,m)=>s+m.count,0))+' messages · '+people+' members';
+ $('merged').textContent=people<list.length?(list.length-people)+' duplicate names will merge':'';
+ $('generate').disabled=!list.length
+}
+function draw(){
+ const sorted=[...current.list];if($('order').selectedIndex)sorted.sort((a,b)=>a.name.localeCompare(b.name));
+ root.querySelector('th.rename').hidden=!$('rename').checked;
+ $('members').replaceChildren(...sorted.map(m=>{
+  const tr=node('tr',''),td=node('td',''),label=node('label',''),cb=node('input','');
+  cb.type='checkbox';cb.disabled=!eligible(m);cb.checked=m.checked&&!cb.disabled;
+  cb.onchange=()=>{m.checked=cb.checked;summary()};
+  label.append(cb,document.createTextNode(m.name));td.append(label);
+  tr.append(td,node('td',num(m.count)),node('td',(100*m.count/current.total).toFixed(1)+'%'));
+  if($('rename').checked){const cell=node('td',''),alias=node('input','');alias.type='text';alias.value=m.alias;alias.placeholder=m.name;alias.maxLength=80;alias.setAttribute('aria-label','Rename '+m.name);alias.oninput=()=>{m.alias=alias.value;summary()};cell.append(alias);tr.append(cell)}
+  return tr
+ }));summary()
+}
+$('year').onchange=changeYear;$('min').oninput=$('order').onchange=$('rename').onchange=draw;
+for(const id of ['all','none'])$(id).onclick=()=>{current.list.forEach(m=>m.checked=id==='all');draw()};
+$('generate').onclick=()=>task('configure',async()=>{
+ stage('Calculating statistics…',.08);
+ let data=await call('analyze',current.year,selected().map(m=>[m.i,m.alias]),$('title').value,$('anon').checked);
+ if(!data.cached){stage('Drawing charts and member profiles…',.32);await call('desktop')}
+ if(!data.static&&config.webkit)await convert();
+ await done(data.cached&&data.static)
+});
+async function convert(){
+ stage('Rendering the static report and preview…',.68);
+ try{await call('static')}catch(e){warn('The interactive report is ready. Static rendering failed. Retry below.')}
+}
+async function download(key){
+ const file=result.files[key];if(busy)return;busy=true;warn('');
+ try{
+  const chunks=[];let size=0;
+  while(size<file.size){
+   const part=atob((await call('read',key,size)).data);
+   if(!part)throw Error('Incomplete download. Retry.');
+   size+=part.length;chunks.push(Uint8Array.from(part,c=>c.charCodeAt(0)))
+  }
+  const url=URL.createObjectURL(new Blob(chunks,{type:key==='zip'?'application/zip':'text/html'}));
+  const a=node('a','');a.href=url;a.download=file.name;root.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000)
+ }catch(e){warn(e.message)}finally{busy=false}
+}
+async function done(cached=false){
+ stage('Checking report files…',.95);result=await call('result');times=result.times;diagnostics();
+ $('resultTitle').textContent=result.title;
+ $('metrics').replaceChildren(...[['Messages',result.messages],['Members',result.people],['Words',result.words],['Daily average',result.daily]].map(([k,v])=>{let d=node('div','');d.append(node('b',num(v),'value'),node('small',k));return d}));
+ $('preview').hidden=!result.preview;if(result.preview)$('preview').src='data:image/jpeg;base64,'+result.preview;
+ $('files').replaceChildren();
+ for(const [key,label,info] of [['desktop','Interactive HTML','Explore charts in a desktop browser.'],['static','Static HTML','Fixed layout. Zoom and pan on a phone.'],['zip','Download both as ZIP','']]){
+  let f=result.files[key];if(!f)continue;
+  $('files').append(button(label+' ↓  ·  '+Math.ceil(f.size/1024)+' KB',()=>download(key),key==='zip'?'primary':''),node('p',info))
+ }
+ if(!result.files.static)$('files').append(button('Retry static report',()=>task('done',async()=>{await convert();await done()})));
+ $('finished').textContent=(cached?'Reused unchanged reports':'Completed')+' in '+((performance.now()-started)/1000).toFixed(1)+' s · Download before ending your runtime.';
+ show('done')
+}
+$('back').onclick=()=>{warn('');show('configure')};
+$('other').onclick=$('again').onclick=()=>{warn('');show('import')};
+$('remove').onclick=()=>task('done',async()=>{stage('Removing reports…',0);await call('delete_reports');result=null;$('preview').removeAttribute('src');show('configure')});
+$('clean').onclick=()=>{if(confirm('Remove uploads and reports created by this app and clear the selection? Existing runtime files and local downloads are kept.'))task('import',async()=>{stage('Clearing session…',0);const opts=await call('clear');reset();init(opts)})};
+try{init(await call('options'))}catch(e){warn('Reconnect to Colab and run the start cell again. '+e.message)}
+})()
+</script>

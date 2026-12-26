@@ -164,6 +164,8 @@ def _load_from_zip(zip_path: Path) -> str:
             raise ValueError("No chat text file found in the zip archive")
 
         # Read the first matching file
+        if zf.getinfo(chat_files[0]).file_size > 256 * 1024**2:
+            raise ValueError("Chat text exceeds 256 MiB. Export a shorter conversation.")
         chat_binary = zf.read(chat_files[0])
 
         # Try different encodings
@@ -325,6 +327,66 @@ def _notice_expr() -> pl.Expr:
     return (encryption | (marked & clean.str.contains(_NOTICE))).fill_null(False)
 
 
+def _parse_timestamps(values: list[str], formats: list[str]) -> pl.Series:
+    """Parse a uniform export in one batch, preserving the scalar parser for mixed formats."""
+    cached = [None]
+    _parse_timestamp(values[0], formats, cached)
+    fmt = cached[0]
+    if fmt:
+        stamps = pl.Series("timestamp", values)
+        # Chrono permits short years for %Y and leap seconds. Python's %y
+        # switches centuries at 69 rather than 70. Guard the differences.
+        widths = {"%Y": r"\d{4}", "%y": r"\d{2}", "%p": "[AaPp][Mm]", "%S": "[0-5]?[0-9]"}
+        pattern = re.sub(r"%[a-zA-Z]", lambda m: widths.get(m[0], r"\d{1,2}"), re.escape(fmt).replace(r"\ ", " "))
+        if stamps.str.contains("^" + pattern + "$").all():
+            parsed = stamps.str.to_datetime(fmt, strict=False, cache=False)
+            if not parsed.null_count() and ("%Y" not in fmt or parsed.dt.year().min() >= 1):
+                if "%y" in fmt:
+                    parsed = parsed.to_frame().select(
+                        pl.when(pl.col("timestamp").dt.year() == 2069)
+                        .then(pl.col("timestamp").dt.offset_by("-100y"))
+                        .otherwise(pl.col("timestamp")).alias("timestamp")
+                    ).to_series()
+                return parsed
+    # A change of format can affect which interpretation wins on subsequent
+    # ambiguous dates, so replay in source order, including invalid headers.
+    cached = [None]
+    return pl.Series("timestamp", [_parse_timestamp(v, formats, cached) for v in values],
+                     dtype=pl.Datetime)
+
+
+def _records(lines: list[str], index: int, formats: list[str]) -> pl.DataFrame | None:
+    header = re.compile(MESSAGE_PATTERNS[index])
+    event = re.compile(SYSTEM_MESSAGE_PATTERNS[index])
+    stamps, names, bodies, events, positions = [], [], [], [], []
+    for pos, line in enumerate(lines):
+        match = header.match(line) or event.match(line)
+        if match:
+            system = match.re is event
+            positions.append(pos)
+            stamps.append(match[1])
+            names.append("System" if system else match[2].strip())
+            bodies.append(match[2 if system else 3].strip())
+            events.append(system)
+        elif bodies:
+            bodies[-1] += "\n" + line.strip()
+    if not stamps:
+        return None
+    timestamps = _parse_timestamps(stamps, formats)
+    if timestamps.null_count():
+        # Invalid headers belong to the preceding body, including multiline text.
+        previous = None
+        for i, invalid in enumerate(timestamps.is_null()):
+            if not invalid:
+                previous = i
+            elif previous is not None:
+                end = positions[i+1] if i+1 < len(positions) else len(lines)
+                bodies[previous] += "".join("\n" + line.strip() for line in lines[positions[i]:end])
+    df = pl.DataFrame({"timestamp": timestamps, "name": names, "message": bodies,
+                       "is_system": events}).drop_nulls("timestamp")
+    return None if df.is_empty() else df
+
+
 def parse_chat(raw_text: str) -> pl.DataFrame:
     """
     Parse raw WhatsApp chat text into a structured DataFrame.
@@ -335,9 +397,7 @@ def parse_chat(raw_text: str) -> pl.DataFrame:
     Returns:
         DataFrame including timestamp, name, message, message_type and is_system
     """
-    messages = []
-
-    lines = raw_text.splitlines()
+    lines = [line.lstrip("\u200e\u200f") for line in raw_text.splitlines()]
 
     # Detect date order (DD/MM vs MM/DD) to prioritize correct formats
     date_order = _detect_date_order(raw_text)
@@ -359,69 +419,14 @@ def parse_chat(raw_text: str) -> pl.DataFrame:
         date_formats_to_use = mm_first + year_first + dd_first
     # If ambiguous, keep original order (DD/MM first by default)
 
-    # Try different patterns to find the right one for this export
-    for pattern_idx, pattern in enumerate(MESSAGE_PATTERNS):
-        # Split text into potential message blocks
-        # Messages can span multiple lines, so we need to handle continuations
-        current_message = None
-        cached_format = [None]  # Mutable cache for date format
-
-        for line in lines:
-            # Strip Unicode direction marks (LRM/RLM) that can appear at line start
-            line = line.lstrip("\u200e\u200f")
-
-            match = re.match(pattern, line)
-
-            # If user message pattern doesn't match, try system message pattern
-            is_system = False
-            if not match and pattern_idx < len(SYSTEM_MESSAGE_PATTERNS):
-                system_pattern = SYSTEM_MESSAGE_PATTERNS[pattern_idx]
-                match = re.match(system_pattern, line)
-                is_system = True
-
-            if match:
-                if is_system:
-                    # System message: timestamp, message_text
-                    timestamp_str, message = match.groups()
-                    name = "System"  # Mark as system message
-                else:
-                    # User message: timestamp, name, message
-                    timestamp_str, name, message = match.groups()
-
-                timestamp = _parse_timestamp(timestamp_str, date_formats_to_use, cached_format)
-
-                if timestamp:
-                    if current_message:
-                        messages.append(current_message)
-                    current_message = {
-                        "is_system": is_system,
-                        "timestamp": timestamp,
-                        "name": name.strip(),
-                        "message": message.strip(),
-                    }
-                else:
-                    # A malformed header continues the preceding message.
-                    if current_message:
-                        current_message["message"] += "\n" + line.strip()
-            elif current_message:
-                # Continuation of previous message
-                current_message["message"] += "\n" + line.strip()
-
-        # Don't forget the last message
-        if current_message:
-            messages.append(current_message)
-
-        # If we found messages with this pattern, we're done
-        if messages:
+    for index in range(len(MESSAGE_PATTERNS)):
+        df = _records(lines, index, date_formats_to_use)
+        if df is not None:
             break
-
-    if not messages:
+    else:
         raise ValueError(
             "Could not parse any messages from the chat. The format may not be supported."
         )
-
-    # Create DataFrame
-    df = pl.DataFrame(messages)
 
     # Keep the established display names unless normalization would merge
     # senders (e.g. "Alex!" and "Alex?") or erase an emoji-only name.

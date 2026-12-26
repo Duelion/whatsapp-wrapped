@@ -4,10 +4,10 @@ import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from plotly.offline import get_plotlyjs
 
+async def _snapshot(source: Path, preview: Path | None = None) -> str:
+    from plotly.offline import get_plotlyjs
 
-async def _snapshot(source: Path) -> str:
     try:
         from playwright.async_api import async_playwright
     except ImportError as exc:
@@ -43,6 +43,8 @@ async def _snapshot(source: Path) -> str:
                 await Promise.all(plots.map(p => Plotly.relayout(p, {})));
                 document.querySelectorAll('script').forEach(node => node.remove());
             }""")
+            if preview is not None:
+                await page.screenshot(path=str(preview), type="jpeg", quality=75, scale="css")
             return await page.content()
         finally:
             await browser.close()
@@ -52,6 +54,8 @@ def generate_static_html(
     html_path: str | Path,
     output_path: str | Path | None = None,
     quiet: bool = False,
+    *,
+    preview: Path | None = None,
 ) -> Path:
     """Render the charts in a report, including from a running notebook event loop."""
     source = Path(html_path).resolve()
@@ -66,14 +70,15 @@ def generate_static_html(
         raise ValueError("Static output must be different from the interactive report.")
     if not quiet:
         print("[*] Converting to static HTML with Playwright...")
+    work = _snapshot(source) if preview is None else _snapshot(source, preview)
     try:
         asyncio.get_running_loop()
     except RuntimeError:
-        html = asyncio.run(_snapshot(source))
+        html = asyncio.run(work)
     else:
         # Keep Playwright off Colab's running event loop without patching it.
         with ThreadPoolExecutor(max_workers=1) as executor:
-            html = executor.submit(asyncio.run, _snapshot(source)).result()
+            html = executor.submit(asyncio.run, work).result()
 
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(html, encoding="utf-8")
