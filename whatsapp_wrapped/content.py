@@ -22,11 +22,12 @@ MEDIA_KEYWORDS = {
 }
 
 
-# Unmarked placeholders must occupy the whole record. Inside a caption require
+# Unmarked placeholders must occupy a complete boundary line. Inline, require
 # an export marker, so prose such as "the image omitted details" stays intact.
 _OMISSION = r"(?:omitted|omitid[oa]|weggelassen|absent|missing|omis|omise|omesso|omessa|weggelaten)"
 _MEDIA = r"(" + "|".join(MEDIA_KEYWORDS) + r")(?: card)? " + _OMISSION
-_ATTACHMENT = r"(?i)(?:^|[\u200e\u200f]+|<)" + _MEDIA + r">?$"
+_PREFIX = r"(?i)^[\u200e\u200f]*<?" + _MEDIA + r">?\n"
+_SUFFIX = r"(?i)(?:^|\n|[\u200e\u200f]+|<)" + _MEDIA + r">?$"
 _DOC_INFO = r"(?i)(?:^|\n)[^\n]+ • [\u200e\u200f]*\d+ pages?$"
 _EDIT = r"[\u200e\u200f]+<This message was edited>$"
 _MENTION = r"@\u2060?\u2068[^\u2069]*\u2069|@\w+"
@@ -52,15 +53,17 @@ def with_content_fields(df: pl.DataFrame) -> pl.DataFrame:
         return df
     raw = pl.col("message").fill_null("").str.strip_chars().str.replace(_EDIT, "").str.strip_chars()
     attachment = (
-        raw.str.extract(_ATTACHMENT, 1)
+        pl.coalesce(raw.str.extract(_PREFIX, 1), raw.str.extract(_SUFFIX, 1))
         .str.to_lowercase()
         .replace_strict(MEDIA_KEYWORDS, default=None, return_dtype=pl.String)
     )
-    location = raw.str.contains(r"(?i)^[\u200e\u200f]*(?:location|ubicación):")
+    location = raw.str.contains(r"(?i)^(?:[\u200e\u200f]+(?:location|ubicación):|"
+        r"(?:location|ubicación):\s*https?://(?:maps\.google\.|maps\.app\.goo\.gl/|"
+        r"goo\.gl/maps/|(?:www\.)?google\.[^/]+/maps|maps\.apple\.com/))")
     poll = raw.str.contains(r"^[\u200e\u200f]+POLL:\n")
     df = df.with_columns(
         pl.when(location).then(pl.lit("location")).otherwise(attachment).alias("attachment_type"),
-        raw.str.replace(_ATTACHMENT, "").str.strip_chars().alias("content"),
+        raw.str.replace(_PREFIX, "").str.replace(_SUFFIX, "").str.strip_chars().alias("content"),
         poll.alias("is_poll"),
     )
     kind = pl.col("attachment_type")

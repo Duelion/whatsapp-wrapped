@@ -1,8 +1,11 @@
 """One Colab session. Only files created by this app can be removed by it."""
 
 import base64
+import subprocess
+import sys
 import tempfile
 from pathlib import Path
+from threading import Timer
 from time import perf_counter
 from zipfile import ZIP_DEFLATED, ZipFile
 
@@ -21,6 +24,8 @@ class Session:
         self.workspace = tempfile.TemporaryDirectory(prefix="wrapped-", dir=root)
         self.folder = Path(self.workspace.name)
         self.chat = self.input = self.pending = self.key = self.stats = None
+        self.label = self.title = self.stem = self.metadata = self.suggested = None
+        self.worker = None
         self.outputs = {}
         self.times = {}
 
@@ -54,6 +59,7 @@ class Session:
         if self.pending:
             self.pending.unlink(missing_ok=True)
             self.pending = None
+        self.label = None
 
     def append(self, offset, data):
         block = base64.b64decode(data, validate=True)
@@ -93,6 +99,7 @@ class Session:
             self.input = path.replace(self.folder / ("chat" + path.suffix))
             self.pending = None
         self.chat = chat
+        self.suggested = {y: default_title(label, y) for y in chat.counts}
         self.times = {"Import": round(perf_counter() - t, 3)}
         return {
             "filename": label,
@@ -101,7 +108,7 @@ class Session:
             "years": [
                 dict(
                     **chat.quality[y],
-                    title=default_title(label, y),
+                    title=self.suggested[y],
                     members=[[n, counts[n]] for n in chat.members(y, True)],
                 )
                 for y, counts in chat.counts.items()
@@ -109,6 +116,13 @@ class Session:
         }
 
     def delete_reports(self):
+        if self.worker is not None:
+            self.timeout.cancel()
+            if self.worker.poll() is None:
+                self.worker.kill()
+            self.worker.wait()
+            self.worker = None
+        self.title = self.stem = self.metadata = self.target = self.timeout = None
         self.outputs.clear()
         self.key = self.stats = None
         for f in self.folder.iterdir():
@@ -121,7 +135,7 @@ class Session:
         self.cancel()
         if self.input:
             self.input.unlink(missing_ok=True)
-        self.chat = self.input = None
+        self.chat = self.input = self.suggested = None
         self.times.clear()
         return self.options()
 
@@ -133,6 +147,8 @@ class Session:
         if not self.chat:
             raise ValueError("Import a chat first.")
         title = title.strip()[:90] or f"Chat {year}"
+        if anonymous and self.suggested and title == self.suggested[year]:
+            title = f"Chat {year}"
         members = self.chat.members(year, True)
         mapping = {members[i]: alias[:80] for i, alias in selected}
         key = (year, tuple(sorted(mapping.items())), title, anonymous, ignored_words)
@@ -176,14 +192,34 @@ class Session:
         self.times["Interactive"] = round(perf_counter() - t, 3)
 
     def static(self):
-        from .static import generate_static_html
+        """Start once and return immediately so Colab can serve the interactive file."""
+        if self.worker is None and "static" not in self.outputs:
+            self.static_started = perf_counter()
+            self.target = self.folder / f"{self.stem} - Wrapped Report (Static).html"
+            self.worker = subprocess.Popen(
+                [sys.executable, str(Path(__file__).with_name("static.py")),
+                 str(self.outputs["desktop"]), str(self.target), str(self.folder / "preview.jpg")],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
+            self.timeout = Timer(180, self.worker.kill)
+            self.timeout.daemon = True
+            self.timeout.start()
+        return self.static_status()
 
-        t = perf_counter()
-        target = self.folder / f"{self.stem} - Wrapped Report (Static).html"
-        preview = self.folder / "preview.jpg"
-        generate_static_html(self.outputs["desktop"], target, quiet=True, preview=preview)
-        self.outputs["static"] = target
-        self.times["Static + preview"] = round(perf_counter() - t, 3)
+    def static_status(self):
+        if self.worker is None:
+            return "ready" if "static" in self.outputs else "idle"
+        code = self.worker.poll()
+        if code is None:
+            return "running"
+        self.timeout.cancel()
+        self.worker = None
+        elapsed = perf_counter() - self.static_started
+        self.times["Static + preview"] = round(elapsed, 3)
+        if code or not self.target.is_file() or not self.target.stat().st_size:
+            return "timeout" if elapsed >= 180 else "failed"
+        self.outputs["static"] = self.target
+        return "ready"
 
     def result(self):
         a = self.stats
@@ -220,6 +256,12 @@ class Session:
             return {"data": base64.b64encode(f.read(CHUNK)).decode()}
 
     def dispatch(self, action, *args):
+        if action == "retry_browser":
+            if self.webkit.status == "failed":
+                from .browser_setup import BrowserSetup
+
+                self.webkit = BrowserSetup([])
+            return self.webkit.snapshot()
         if action == "browser":
             return self.webkit.snapshot()
         if action not in {
@@ -232,6 +274,7 @@ class Session:
             "analyze",
             "desktop",
             "static",
+            "static_status",
             "result",
             "read",
             "delete_reports",

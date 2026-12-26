@@ -53,7 +53,9 @@ In WhatsApp, open the chat, choose **Export chat** and select **Without media**.
 2. Choose a ZIP or TXT file up to 256 MiB. If the picker does not open, upload it in Colab’s **Files** sidebar, click **Refresh runtime files** and select the export.
 3. Choose a year and review **Data checks** for the date range and excluded records. Select participants, set a minimum message count or edit names. Give two entries the same display name to combine them.
 4. Optionally enter names or other words under **Words to ignore**. Separate them with commas or new lines. The cloud and top words list combine `miércoles` and `miercoles`, while `ñ` stays distinct from `n`. These filters leave word totals unchanged.
-5. Select **Generate my Wrapped**. Download either HTML file or both as a ZIP. Use **Change settings** to try different filters without uploading again.
+5. Select **Generate my Wrapped**. Wait for **Generating static report** to finish. The interactive and static downloads appear together, with a ZIP containing both. Use **Change settings** to try different filters without uploading again.
+
+If Colab disconnects, click **Reconnect** and retry the last step. If the runtime restarted, run the start cell again and select your export. If WebKit fails, download the interactive report or use **Retry static report**.
 
 ### Reading the reports
 
@@ -83,7 +85,7 @@ uv run --locked --extra static playwright install webkit
 uv run --locked --extra static whatsapp-wrapped "chat.zip" --year 2026 --min-messages 1 --fixed-layout --static --output reports/
 ```
 
-On Linux, use `playwright install --with-deps webkit` in the first command if system libraries are missing. Omit `--year` to include the full export. The CLI defaults to two messages per participant. Use `--min-messages 1` to include everyone, `--quiet` to suppress progress or `--help` for all options.
+On Linux, use `playwright install --with-deps webkit` in the first command if system libraries are missing. An explicit path such as `--output review.html` produces `review.html` and, with `--static`, `review_static.html`. A failed static export returns a nonzero exit status and keeps the interactive file. Omit `--year` to include the full export. The CLI defaults to two messages per participant. Use `--min-messages 1` to include everyone, `--quiet` to suppress progress or `--help` for all options.
 
 ## Privacy
 

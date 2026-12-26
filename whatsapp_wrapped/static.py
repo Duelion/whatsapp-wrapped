@@ -17,7 +17,7 @@ async def _snapshot(source: Path, preview: Path | None = None) -> str:
         browser = await playwright.webkit.launch()
         try:
             page = await browser.new_page(
-                viewport={"width": 1400, "height": 800}, device_scale_factor=2
+                viewport={"width": 1400, "height": 800}, device_scale_factor=1
             )
             # Use the Plotly version that produced the figures, even without a CDN.
             await page.route(
@@ -40,7 +40,7 @@ async def _snapshot(source: Path, preview: Path | None = None) -> str:
             # opening a static file could try to run Plotly again on the saved SVG.
             await page.evaluate("""async () => {
                 const plots = [...document.querySelectorAll('.plotly-graph-div')];
-                await Promise.all(plots.map(p => Plotly.relayout(p, {})));
+                for (const plot of plots) await Plotly.relayout(plot, {});
                 document.querySelectorAll('script').forEach(node => node.remove());
             }""")
             if preview is not None:
@@ -85,3 +85,10 @@ def generate_static_html(
     if not quiet:
         print(f"[+] Static HTML report saved: {target}")
     return target
+
+
+if __name__ == "__main__":
+    # Run WebKit in an isolated interpreter for notebook jobs.
+    import sys
+
+    generate_static_html(sys.argv[1], sys.argv[2], quiet=True, preview=Path(sys.argv[3]))

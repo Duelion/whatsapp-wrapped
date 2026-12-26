@@ -255,7 +255,7 @@ def create_timeline_chart(messages_by_date: pl.DataFrame) -> go.Figure:
             line={"color": "#5477aa", "width": 1},
             mode="lines" if len(dates) > 1 else "markers",
             name="Messages",
-            hovertemplate="<b>%{x|%b %d}</b>: %{y:,} msgs<extra></extra>",
+            hovertemplate="<b>%{x|%b %d, %Y}</b>: %{y:,} msgs<extra></extra>",
         )
     )
 
@@ -271,49 +271,25 @@ def create_timeline_chart(messages_by_date: pl.DataFrame) -> go.Figure:
     fig.add_scatter(
         x=dates, y=trend.to_list(), mode="lines", name="7-day average",
         line={"color": "#5eead4", "width": 2.5},
-        hovertemplate="%{x|%b %d} · 7-day average %{y:.1f}<extra></extra>",
+        hovertemplate="%{x|%b %d, %Y} · 7-day average %{y:.1f}<extra></extra>",
     )
     peaks = []
     for day, count in messages_by_date.sort("count", descending=True, maintain_order=True).iter_rows():
         if not peaks or (count and all(abs((day - d).days) > len(dates) / 7 for d in peaks)):
             peaks.append(day)
             fig.add_annotation(
-                x=day, y=count, text=f"{day:%b %d} · {count:,}",
+                x=day, y=count, text=f"{day:%b %d, %Y} · {count:,}",
                 font={"color": "white"}, bgcolor="#334155", borderpad=4,
                 ax=45 if day <= dates[len(dates)//2] else -45, ay=-28,
             )
             if len(peaks) == 2:
                 break
     layout["margin"]["t"] = 55
-    # Generate month ticks for the date range using Polars
-    if dates:
-        min_date = min(dates)
-        max_date = max(dates)
-
-        # Create first day of month for min_date
-        if isinstance(min_date, date):
-            first_of_month = date(min_date.year, min_date.month, 1)
-        else:
-            first_of_month = min_date.replace(day=1)
-
-        # Use Polars date_range to generate month starts
-        month_range = pl.date_range(
-            first_of_month,
-            max_date,
-            interval="1mo",
-            eager=True
-        )
-        month_ticks = month_range.cast(pl.Date).to_list()
-
-        # Format as abbreviated month names (Jan, Feb, etc.)
-        tick_labels = [d.strftime("%b") for d in month_ticks]
-
-        # Update x-axis with month ticks, slanted for readability
-        layout["xaxis"]["tickmode"] = "array"
-        layout["xaxis"]["tickvals"] = month_ticks
-        layout["xaxis"]["ticktext"] = tick_labels
-        layout["xaxis"]["tickangle"] = -45  # Slant for better fit
-        layout["margin"]["b"] = 70  # Extra bottom margin for slanted labels
+    if dates[0].year != dates[-1].year:
+        layout["xaxis"].update(tickformat="%b %Y", nticks=10)
+    else:
+        layout["xaxis"].update(tickformat="%b %d" if len(dates) < 60 else "%b", nticks=12)
+    layout["margin"]["b"] = 65
 
     fig.update_layout(**layout)
 
@@ -369,7 +345,7 @@ def create_top_users_chart(top_messagers: list[tuple[str, int]]) -> go.Figure:
         title="",  # No title - will be added in HTML
         xaxis_title="Messages",
         yaxis_title="",
-        height=50 + 45 * len(users),
+        height=105 + 45 * len(users),
         show_legend=False,
     )
     layout["margin"]["l"] = 140
@@ -616,44 +592,33 @@ def create_calendar_heatmap(messages_by_date: pl.DataFrame) -> go.Figure:
     min_date = min(dates)
     max_date = max(dates)
 
-    # Find the first Sunday on or before min_date (week starts on Sunday for calendar)
-    # weekday(): Monday=0, Sunday=6
-    days_since_sunday = (min_date.weekday() + 1) % 7
-    start_date = min_date - timedelta(days=days_since_sunday)
-
-    # Find the last Saturday on or after max_date
-    days_until_saturday = (5 - max_date.weekday()) % 7
-    end_date = max_date + timedelta(days=days_until_saturday)
-
-    # Build the calendar grid
-    # x = week number, y = day of week (0=Sun, 6=Sat)
-    x_weeks = []
-    y_days = []
-    z_values = []
-    hover_texts = []
-    actual_dates = []
-
-    current_date = min_date
-    week_num = 0
-
-    while current_date <= max_date:
-        day_of_week = (current_date.weekday() + 1) % 7  # Convert to Sun=0, Sat=6
-
-        x_weeks.append(week_num)
-        y_days.append(day_of_week)
-
-        count = date_counts.get(current_date, 0)
-        z_values.append(count)
-        actual_dates.append(current_date)
-
-        # Format hover text
-        date_str = current_date.strftime("%b %d, %Y")
-        hover_texts.append(f"<b>{date_str}</b>: {count:,} msgs")
-
-        # Move to next day
-        current_date += timedelta(days=1)
-        if day_of_week == 6:  # Saturday, start new week
-            week_num += 1
+    # Stack years on a common week scale. An empty row separates each pair.
+    years = max_date.year - min_date.year + 1
+    x_weeks, y_days, z_values, hover_texts = [], [], [], []
+    ticks, labels = [], []
+    for offset in range(years):
+        year = min_date.year + offset
+        first = date(year, 1, 1)
+        start = max(min_date, first)
+        end = min(max_date, date(year, 12, 31))
+        sunday_offset = (first.weekday() + 1) % 7
+        for weekday, label in [(1, "Mon"), (3, "Wed"), (5, "Fri")]:
+            ticks.append(offset * 8 + weekday)
+            labels.append(f"{year} · {label}" if years > 1 else label)
+        for i in range((end - start).days + 1):
+            day = start + timedelta(days=i)
+            week, weekday = divmod((day - first).days + sunday_offset, 7)
+            count = date_counts.get(day, 0)
+            x_weeks.append(week)
+            y_days.append(offset * 8 + weekday)
+            z_values.append(count)
+            hover_texts.append(f"<b>{day:%b %d, %Y}</b> · {count:,} msgs")
+        if offset:
+            # Explicit gap keeps Plotly from stretching sparse rows.
+            x_weeks.append(0)
+            y_days.append(offset * 8 - 1)
+            z_values.append(None)
+            hover_texts.append("")
 
     # Create heatmap
     fig = go.Figure()
@@ -676,38 +641,20 @@ def create_calendar_heatmap(messages_by_date: pl.DataFrame) -> go.Figure:
                           "tickvals": sorted({round(max(counts)*i/4) for i in range(5)})},
             hovertext=hover_texts,
             hovertemplate="%{hovertext}<extra></extra>",
-            xgap=4,
-            ygap=4,
+            xgap=2,
+            ygap=2,
         )
     )
 
-    # Generate month labels for x-axis - place labels at the week containing the 15th
-    # This provides a more centered and intuitive month label position
     month_ticks = []
     month_labels = []
-    seen_months = set()
-
-    current_date = start_date
-    week_num = 0
-
-    while current_date <= end_date:
-        # Check if this is around mid-month (10th-20th) for better label placement
-        month_key = (current_date.year, current_date.month)
-        # Only add if this week hasn't been labeled yet
-        if (month_key not in seen_months and 10 <= current_date.day <= 20
-                and (not month_ticks or month_ticks[-1] != week_num)):
-            month_ticks.append(week_num)
-            month_labels.append(current_date.strftime("%b"))
-            seen_months.add(month_key)
-
-        # Move to next day and track week transitions
-        day_of_week = (current_date.weekday() + 1) % 7  # Sun=0
-        if day_of_week == 6:  # Saturday = end of week
-            week_num += 1
-        current_date += timedelta(days=1)
-
-    # Day labels (Sun to Sat, but only show Mon, Wed, Fri for compactness)
-    day_labels = ["", "Mon", "", "Wed", "", "Fri", ""]
+    for month in range(1, 13):
+        mid = date(min_date.year, month, 15)
+        if years == 1 and not min_date.month <= month <= max_date.month:
+            continue
+        month_ticks.append(((mid - min_date.replace(month=1, day=1)).days +
+                            (date(min_date.year, 1, 1).weekday() + 1) % 7) // 7)
+        month_labels.append(mid.strftime("%b"))
 
     fig.update_layout(
         paper_bgcolor=COLORS["paper"],
@@ -718,8 +665,8 @@ def create_calendar_heatmap(messages_by_date: pl.DataFrame) -> go.Figure:
             "size": 12,
         },
         title="",
-        height=220,
-        margin={"l": 50, "r": 20, "t": 30, "b": 40},
+        height=60 + years * 160,
+        margin={"l": 84, "r": 20, "t": 30, "b": 30},
         xaxis={
             "tickmode": "array",
             "tickvals": month_ticks,
@@ -732,12 +679,12 @@ def create_calendar_heatmap(messages_by_date: pl.DataFrame) -> go.Figure:
         },
         yaxis={
             "tickmode": "array",
-            "tickvals": list(range(7)),
-            "ticktext": day_labels,
+            "tickvals": ticks,
+            "ticktext": labels,
+            "range": [years * 8 - 1.5, -0.5],
             "tickfont": {"color": COLORS["text_secondary"], "size": 10},
             "showgrid": False,
             "zeroline": False,
-            "autorange": "reversed",  # Sun at top, Sat at bottom
             "scaleanchor": "x",
             "scaleratio": 1,
             "constrain": "domain",
@@ -881,7 +828,7 @@ def create_user_sparkline(daily_activity: pl.Series, user_name: str, start: date
         go.Scatter(
             x=dates,
             y=rolling_avg,
-            mode="lines",
+            mode="lines" if len(dates) > 1 else "markers",
             line={
                 "color": COLORS["blue"],
                 "width": 2,
