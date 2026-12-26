@@ -9,7 +9,7 @@ from whatsapp_wrapped.notebook import Session
 from whatsapp_wrapped.parser import parse_chat
 
 EXPORT = (
-    b"24/01/2026, 10:00 - Lee: Hello\n"
+    b"24/01/2026, 10:00 - Lee: Hello Sam\n"
     b"24/01/2026, 10:01 - Sam: coffee\n"
     b"25/01/2026, 11:00 - Sam: banana\n"
 )
@@ -38,7 +38,11 @@ def test_upload_merge_cache_cleanup_and_existing_file(tmp_path):
     assert app.analyze(*opts)["cached"]
     desktop = app.outputs["desktop"]
     assert b"Member 01" in desktop.read_bytes()
-    assert base64.b64decode(app.read("desktop", 0)["data"]) == desktop.read_bytes()
+    assert "sam" not in app.stats.word_frequencies["word"]
+    downloaded = bytearray()
+    while chunk := base64.b64decode(app.read("desktop", len(downloaded))["data"]):
+        downloaded.extend(chunk)
+    assert downloaded == desktop.read_bytes()
     app.outputs["static"] = desktop.with_name("static.html")
     app.outputs["static"].write_text("test")
     assert app.result()["messages"] == 3

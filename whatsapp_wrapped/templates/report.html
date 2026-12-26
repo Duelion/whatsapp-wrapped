@@ -8,9 +8,6 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     {% endif %}
     <title>WhatsApp Wrapped — {{ report_title or metadata.filename }}</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Geist:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
     <style>
         /* ═══════════════════════════════════════════════════════════════
            MODERN DARK AESTHETIC - WHATSAPP WRAPPED
@@ -32,7 +29,7 @@
             /* Text */
             --text-primary: #fafafa;
             --text-secondary: #a1a1aa;
-            --text-muted: #71717a;
+            --text-muted: #adaeba;
             --text-dim: #52525b;
             
             /* Accents */
@@ -124,7 +121,7 @@
 
         .header {
             text-align: center;
-            padding: 8rem 2rem 6rem;
+            padding: 2rem 2rem 0;
             position: relative;
             overflow: visible;
             margin-bottom: 2rem;
@@ -787,68 +784,6 @@
             margin-bottom: 1.25rem;
         }
 
-        .badge-legend-title {
-            font-size: 0.75rem;
-            font-weight: 600;
-            color: var(--text-muted);
-            text-transform: uppercase;
-            letter-spacing: 0.08em;
-            margin-bottom: 0.75rem;
-        }
-
-        .badge-legend-items {
-            display: flex;
-            flex-wrap: wrap;
-            gap: 0.5rem 1.25rem;
-        }
-
-        .badge-legend-item {
-            display: inline-flex;
-            align-items: center;
-            gap: 0.35rem;
-            font-size: 0.75rem;
-            color: var(--text-secondary);
-            cursor: help;
-            position: relative;
-            padding: 0.35rem 0.5rem;
-            border-radius: var(--radius-sm);
-            transition: all 0.2s ease;
-        }
-
-        .badge-legend-item:hover {
-            background: rgba(255, 255, 255, 0.05);
-            color: var(--text-primary);
-        }
-
-        .badge-legend-emoji {
-            font-size: 0.9rem;
-        }
-
-        .badge-legend-item-tooltip {
-            visibility: hidden;
-            position: absolute;
-            bottom: calc(100% + 10px);
-            left: 50%;
-            transform: translateX(-50%);
-            background: var(--bg-elevated);
-            border: 1px solid var(--border-default);
-            color: var(--text-primary);
-            padding: 0.5rem 0.75rem;
-            border-radius: var(--radius-sm);
-            font-size: 0.7rem;
-            white-space: nowrap;
-            z-index: 1000;
-            pointer-events: none;
-            opacity: 0;
-            transition: opacity 0.2s ease, visibility 0.2s ease;
-            box-shadow: var(--shadow-md);
-        }
-
-        .badge-legend-item:hover .badge-legend-item-tooltip {
-            visibility: visible;
-            opacity: 1;
-        }
-
         /* User Badges */
         .user-badges {
             display: flex;
@@ -1458,9 +1393,37 @@
             }
         }
         {% endif %}
+        section { scroll-margin-top: 24px }
+        .intro { margin: 1.4rem auto 1rem; color: #d4d4df; font-size: 1.2rem }
+        .intro b, .terms b { color: #5eead4 }
+        nav, .terms { display: flex; flex-wrap: wrap; justify-content: center; gap: .65rem }
+        nav a, .terms span, .footer a {
+            border: 1px solid #40404b; border-radius: 24px; padding: .4rem 1rem;
+            color: #ddddeb; font-size: .9rem; text-decoration: none;
+        }
+        nav a:hover, .footer a:hover { background: #36334d; color: white }
+        .terms { margin-bottom: 1.2rem }
+        .terms b { margin-left: .5rem; font-variant-numeric: tabular-nums }
+        .awards { display: grid; grid-template-columns: repeat(4,1fr); gap: 1rem; margin-top: 1rem }
+        .awards div { font-weight: 600; font-size: .91rem }
+        .awards small { display: block; color: #bbbccc; font-weight: 400; font-size: .83rem }
+        summary { cursor: pointer; font-weight: 600 }
+        .scale { color: #b9bac6; margin: 1rem 0; font-size: .92rem }
+        .user-header { min-height: 72px; margin-bottom: .65rem }
+        .user-badges { min-height: 26px }
+        .user-name, .note { overflow-wrap: anywhere }
+        .note { color: #99e5da; min-height: 3.2em; margin-bottom: .8rem; font-size: .94rem }
+        .user-stat-label, .user-sparkline-title { font-size: .77rem; letter-spacing: .03em }
+        .highlight-detail { font-size: .92rem; color: #c0c0cf }
+        .footer .footer-text { margin-bottom: 1.25rem }
+        .trend { color: #5eead4 }
+        @media (prefers-reduced-motion: reduce) {
+            html { scroll-behavior: auto }
+            * { animation: none !important; transition: none !important }
+        }
     </style>
 </head>
-<body>
+<body id="top">
     {% macro media_counts(counts) %}
         {% if attachment_labels %}
         <div class="media-counts">
@@ -1497,6 +1460,15 @@
                     <span class="subtitle-date">{{ metadata.date_range_end.strftime('%b %d, %Y') }}</span>
                 </div>
             </div>
+            <p class="intro">You talked on <b>{{ active }} of {{ analytics.total_days }} days.</b>
+                {% set quiet = analytics.total_days - active %}
+                {% if quiet %}{{ quiet }} day{{ 's' if quiet != 1 }} went completely quiet.{% endif %}
+            </p>
+            <nav aria-label="Report sections">
+                <a href="#highlights">Highlights</a>
+                {% if charts.wordcloud %}<a href="#words">Words</a>{% endif %}
+                <a href="#people">People</a><a href="#activity">Activity</a><a href="#calendar">Calendar</a>
+            </nav>
         </header>
 
         <!-- Bento Stats Grid -->
@@ -1505,7 +1477,7 @@
                 <div class="stat-icon">💬</div>
                 <div class="stat-label">Total Messages</div>
                 <div class="stat-value">{{ "{:,}".format(analytics.total_messages) }}</div>
-                <div class="stat-detail">Messages exchanged across all members</div>
+                <div class="stat-detail">Across all participants</div>
             </div>
             <div class="stat-card" data-accent="blue">
                 <div class="stat-icon">👥</div>
@@ -1528,42 +1500,42 @@
         </div>
 
         <!-- Hero Insights Section -->
-        <section class="section" style="margin-top: 2rem;">
+        <section id="highlights" class="section" style="margin-top: 2rem;">
             <div class="section-header">
                 <h2 class="section-title">Your Chat in Numbers</h2>
-                <p class="section-subtitle">The most interesting moments from your conversation</p>
+                <p class="section-subtitle">Sessions split after gaps over 30 minutes. {{ "Multi-person sessions take priority." if analytics.total_members > 1 }} Most messages in a qualifying session · {{ session.most_messages }} on {{ session.busiest_start.strftime("%b %d, %Y") }}.</p>
             </div>
 
             <div class="highlights-grid">
                 <div class="highlight-card">
                     <div class="highlight-icon">🔥</div>
-                    <div class="highlight-label">Busiest Day</div>
+                    <div class="highlight-label">Busiest Date</div>
                     <div class="highlight-value" style="background: var(--gradient-accent); -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text;">{{ analytics.busiest_day[1] }} messages</div>
                     <div class="highlight-detail">{{ analytics.busiest_day[0] }}</div>
                 </div>
                 <div class="highlight-card">
                     <div class="highlight-icon">⚡</div>
-                    <div class="highlight-label">Most Active Day</div>
+                    <div class="highlight-label">Busiest Weekday</div>
                     <div class="highlight-value">{{ analytics.most_active_day }}</div>
-                    <div class="highlight-detail">Peak activity day of week</div>
+                    <div class="highlight-detail">{{ "{:,}".format(weekday_total) }} messages</div>
                 </div>
                 <div class="highlight-card">
                     <div class="highlight-icon">{{ hour_emoji }}</div>
                     <div class="highlight-label">Peak Hour</div>
                     <div class="highlight-value">{{ formatted_hour }}</div>
-                    <div class="highlight-detail">Most messages sent at this hour</div>
+                    <div class="highlight-detail">{{ "{:,}".format(peak) }} messages · {{ "{:.1%}".format(peak / analytics.total_messages) }}</div>
                 </div>
                 <div class="highlight-card">
                     <div class="highlight-icon">💬</div>
                     <div class="highlight-label">Longest Conversation</div>
-                    <div class="highlight-value">{{ analytics.longest_conversation.messages }} messages</div>
-                    <div class="highlight-detail">{{ analytics.longest_conversation.participants }} people on {{ analytics.longest_conversation.date }}</div>
+                    <div class="highlight-value">{{ duration }}</div>
+                    <div class="highlight-detail">{{ session.messages }} messages · {{ session.participants }} participants<br>{{ session.date }}</div>
                 </div>
                 <div class="highlight-card">
                     <div class="highlight-icon">😀</div>
                     <div class="highlight-label">Emoji Diversity</div>
                     <div class="highlight-value">{{ analytics.emoji_diversity }} unique</div>
-                    <div class="highlight-detail">Different emojis used</div>
+                    <div class="highlight-detail">{% for symbol, n in analytics.top_emojis_overall[:3] %}{{ symbol }} {{ n }} &nbsp;{% else %}No emojis recorded{% endfor %}</div>
                 </div>
                 {% if analytics.total_attachments > 0 %}
                 <div class="highlight-card">
@@ -1578,23 +1550,26 @@
 
         <!-- Word Cloud Section -->
         {% if charts.wordcloud %}
-        <section class="section">
+        <section id="words" class="section">
             <div class="section-header">
                 <h2 class="section-title">Most Used Words</h2>
-                <p class="section-subtitle">The vocabulary that defines your conversations</p>
+                <p class="section-subtitle">The most frequent words after filtering common words and short terms</p>
             </div>
 
             <div class="chart-container">
+                <div class="terms">{% for word, count in words %}
+                    <span>{{ word }} <b>{{ "{:,}".format(count) }}</b></span>
+                {% endfor %}</div>
                 {{ charts.wordcloud | safe }}
             </div>
         </section>
         {% endif %}
 
         <!-- Top Contributors Section -->
-        <section class="section">
+        <section id="people" class="section">
             <div class="section-header">
                 <h2 class="section-title">The Voices Behind the Chat</h2>
-                <p class="section-subtitle">Meet the most active contributors who keep the conversation flowing</p>
+                <p class="section-subtitle">{{ ranking }}</p>
             </div>
 
             <div class="chart-container" style="margin-bottom: 1.5rem;">
@@ -1602,65 +1577,16 @@
                 {{ charts.top_users | safe }}
             </div>
 
-            <!-- Badge Legend -->
-            <div class="badge-legend">
-                <div class="badge-legend-title">Badge Legend</div>
-                <div class="badge-legend-items">
-                    <span class="badge-legend-item">
-                        <span class="badge-legend-emoji">🥇🥈🥉</span> Rank
-                        <span class="badge-legend-item-tooltip">Top 3 contributors by message count</span>
-                    </span>
-                    <span class="badge-legend-item">
-                        <span class="badge-legend-emoji">🔥</span> Streak Master
-                        <span class="badge-legend-item-tooltip">Longest consecutive days messaging</span>
-                    </span>
-                    <span class="badge-legend-item">
-                        <span class="badge-legend-emoji">👻</span> Ghost
-                        <span class="badge-legend-item-tooltip">Longest silence between messages</span>
-                    </span>
-                    <span class="badge-legend-item">
-                        <span class="badge-legend-emoji">🦉</span> Night Owl
-                        <span class="badge-legend-item-tooltip">Most active between midnight and 6am</span>
-                    </span>
-                    <span class="badge-legend-item">
-                        <span class="badge-legend-emoji">🐦</span> Early Bird
-                        <span class="badge-legend-item-tooltip">Most active between 6am and 10am</span>
-                    </span>
-                    <span class="badge-legend-item">
-                        <span class="badge-legend-emoji">😂</span> Emoji King
-                        <span class="badge-legend-item-tooltip">Uses the most emojis per message</span>
-                    </span>
-                    <span class="badge-legend-item">
-                        <span class="badge-legend-emoji">📸</span> Shutterbug
-                        <span class="badge-legend-item-tooltip">Sends the most photos</span>
-                    </span>
-                    <span class="badge-legend-item">
-                        <span class="badge-legend-emoji">🎬</span> Director
-                        <span class="badge-legend-item-tooltip">Sends the most videos</span>
-                    </span>
-                    <span class="badge-legend-item">
-                        <span class="badge-legend-emoji">🎭</span> Sticker Maniac
-                        <span class="badge-legend-item-tooltip">Sends the most stickers</span>
-                    </span>
-                    <span class="badge-legend-item">
-                        <span class="badge-legend-emoji">🎤</span> Voice Actor
-                        <span class="badge-legend-item-tooltip">Sends the most voice messages</span>
-                    </span>
-                    <span class="badge-legend-item">
-                        <span class="badge-legend-emoji">🔗</span> Link Sharer
-                        <span class="badge-legend-item-tooltip">Shares the most links</span>
-                    </span>
-                    <span class="badge-legend-item">
-                        <span class="badge-legend-emoji">📝</span> Novelist
-                        <span class="badge-legend-item-tooltip">Highest average message length</span>
-                    </span>
-                    <span class="badge-legend-item">
-                        <span class="badge-legend-emoji">⚡</span> Speedster
-                        <span class="badge-legend-item-tooltip">Fastest average response time</span>
-                    </span>
+            <details class="badge-legend" open>
+                <summary>Award guide · how the badges are earned</summary>
+                <div class="awards">
+                    <div>🥇🥈🥉 Rank<small>Top three by message count</small></div>
+                    {% for award in definitions %}
+                    <div>{{ award.emoji }} {{ award.label }}<small>{{ award.description }}</small></div>
+                    {% endfor %}
                 </div>
-            </div>
-
+            </details>
+            <p class="scale">Each profile uses its own scale. Averages use available days at the edges.</p>
             <div class="user-grid">
                 {% for user in analytics.user_stats %}
                 <div class="user-card">
@@ -1692,13 +1618,14 @@
                             </div>
                         </div>
                     </div>
+                    <p class="note">{{ notes[user.name] }}</p>
                     <div class="user-stats">
                         <div class="user-stat">
                             <div class="user-stat-label">Messages</div>
                             <div class="user-stat-value">{{ "{:,}".format(user.total_messages) }}</div>
                         </div>
                         <div class="user-stat">
-                            <div class="user-stat-label">Avg Length</div>
+                            <div class="user-stat-label">Avg Text Length</div>
                             <div class="user-stat-value">{{ user.avg_message_length }} words</div>
                         </div>
                         <div class="user-stat">
@@ -1712,14 +1639,14 @@
                         {{ media_counts(user.message_types) }}
                     </div>
                     
-                    <!-- Sparklines: Daily Pattern & Yearly Activity -->
+                    <!-- Sparklines: Messages by hour & Centered 3-day average -->
                     <div class="user-sparkline">
-                        <div class="user-sparkline-title">Daily Pattern</div>
+                        <div class="user-sparkline-title">Messages by hour</div>
                         {{ user_hourly_sparklines[user.name] | safe }}
                     </div>
                     
                     <div class="user-sparkline">
-                        <div class="user-sparkline-title">Yearly Activity</div>
+                        <div class="user-sparkline-title">Centered 3-day average</div>
                         {{ user_sparklines[user.name] | safe }}
                     </div>
                     
@@ -1743,10 +1670,10 @@
         </section>
 
         <!-- Activity Patterns Section -->
-        <section class="section">
+        <section id="activity" class="section">
             <div class="section-header">
                 <h2 class="section-title">Activity Patterns</h2>
-                <p class="section-subtitle">Your conversation has its own rhythm. Here's when your group comes alive.</p>
+                <p class="section-subtitle">{{ rhythm }} Peak hour · {{ formatted_hour }}.</p>
             </div>
 
             <div class="chart-grid">
@@ -1762,15 +1689,16 @@
 
             <div class="chart-container" style="margin-top: 1.25rem;">
                 <h3 class="chart-title">Message Timeline</h3>
+                <p class="scale">Daily messages including quiet days &nbsp; · &nbsp; <span class="trend">Trailing 7-day average</span></p>
                 {{ charts.timeline | safe }}
             </div>
         </section>
 
         <!-- Calendar Heatmap Section -->
-        <section class="section">
+        <section id="calendar" class="section">
             <div class="section-header">
                 <h2 class="section-title">Daily Activity Calendar</h2>
-                <p class="section-subtitle">See your conversation patterns day by day in a calendar view</p>
+                <p class="section-subtitle">Messages per day · Grey marks a quiet day. Blank dates fall outside this report.</p>
             </div>
 
             <div class="chart-container">
@@ -1780,8 +1708,10 @@
 
         <!-- Footer -->
         <footer class="footer">
+            <p class="intro">{{ "{:,}".format(analytics.total_messages) }} messages across <b>{{ active }} active days</b> · {{ "{:,.1f}".format(analytics.total_messages / active) }} per active day.</p>
             <div class="footer-logo">WhatsApp Wrapped</div>
             <p class="footer-text">Generated on {{ generation_date }}</p>
+            <a href="#top">Back to top ↑</a>
         </footer>
     </div>
 </body>

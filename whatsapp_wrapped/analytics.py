@@ -208,12 +208,17 @@ def _longest_conversation(df: pl.DataFrame) -> dict:
     best = sessions.sort(
         ["exchange", "duration", "messages", "start"], descending=[True, True, True, False]
     ).row(0, named=True)
+    busiest = sessions.sort(
+        ["exchange", "messages", "start"], descending=[True, True, False]
+    ).row(0, named=True)
     start, end = best["start"], best["end"]
     label = start.strftime("%B %d, %Y")
     if end.date() != start.date():
         label += end.strftime(" – %B %d, %Y")
     return {
         "date": label,
+        "most_messages": busiest["messages"],
+        "busiest_start": busiest["start"],
         "messages": best["messages"],
         "participants": best["participants"],
         "start": start,
@@ -361,17 +366,17 @@ BADGE_DEFINITIONS = {
     "ghost": {
         "emoji": "👻",
         "label": "Ghost",
-        "description": "Longest silence between messages",
+        "description": "Most full days between active dates",
     },
     "night_owl": {
         "emoji": "🦉",
         "label": "Night Owl",
-        "description": "Most active during late night hours",
+        "description": "Highest share from 6 pm to 5:59 am",
     },
     "early_bird": {
         "emoji": "🐦",
         "label": "Early Bird",
-        "description": "Most active in the morning",
+        "description": "Highest share from 6 am to 11:59 am",
     },
     "emoji_king": {
         "emoji": "😂",
@@ -406,12 +411,12 @@ BADGE_DEFINITIONS = {
     "novelist": {
         "emoji": "📝",
         "label": "Novelist",
-        "description": "Longest average message length",
+        "description": "Most words per text or link caption",
     },
     "speedster": {
         "emoji": "⚡",
-        "label": "Speedster",
-        "description": "Shortest average message length",
+        "label": "Short & Sweet",
+        "description": "Fewest words per text or link caption",
     },
 }
 
@@ -634,7 +639,7 @@ def calculate_badges(user_stats: list[UserStats]) -> dict[str, list[dict]]:
         min_value=0,
     )
 
-    # Speedster - shortest average message length
+    # Short & Sweet - shortest average message length
     _award_min_badge(
         "speedster",
         user_stats,

@@ -4,6 +4,7 @@ WhatsApp Chat Charts Module
 Generates Plotly charts with a modern dark aesthetic.
 """
 
+from datetime import date, timedelta
 from functools import cached_property
 from typing import TYPE_CHECKING
 
@@ -25,7 +26,7 @@ COLORS = {
     # Text
     "text": "#fafafa",
     "text_secondary": "#a1a1aa",
-    "text_muted": "#71717a",
+    "text_muted": "#b0b0bc",
     # Accents
     "blue": "#3b82f6",
     "green": "#22c55e",
@@ -121,7 +122,7 @@ def get_modern_layout(
 def chart_to_html(fig: go.Figure, include_plotlyjs: bool = False) -> str:
     """Convert a Plotly figure to an HTML div string."""
     return fig.to_html(
-        include_plotlyjs="cdn" if include_plotlyjs else False,
+        include_plotlyjs=include_plotlyjs,
         full_html=False,
         div_id=None,
         config={
@@ -159,7 +160,9 @@ def create_messages_by_hour_chart(messages_by_hour: pl.DataFrame) -> go.Figure:
         go.Bar(
             x=hours,
             y=values,
-            marker={"color": colors, "line": {"width": 0}},
+            marker={"color": ["#5eead4" if v == max(values) else color
+                              for v, color in zip(values, colors, strict=True)],
+                    "line": {"width": 0}},
             customdata=percentages,
             hovertemplate="<b>%{x}:00</b>: %{y:,} msgs (%{customdata:.1f}%)<extra></extra>",
         )
@@ -209,7 +212,9 @@ def create_messages_by_weekday_chart(messages_by_weekday: pl.DataFrame) -> go.Fi
         go.Bar(
             x=short_days,
             y=values,
-            marker={"color": colors, "line": {"width": 0}},
+            marker={"color": ["#5eead4" if v == max(values) else color
+                              for v, color in zip(values, colors, strict=True)],
+                    "line": {"width": 0}},
             customdata=percentages,
             hovertemplate="<b>%{x}</b>: %{y:,} msgs (%{customdata:.1f}%)<extra></extra>",
         )
@@ -233,7 +238,7 @@ def create_timeline_chart(messages_by_date: pl.DataFrame) -> go.Figure:
     if len(messages_by_date) == 0:
         return go.Figure()
 
-    from datetime import date as date_type
+    messages_by_date = messages_by_date.upsample(time_column="date", every="1d").fill_null(0)
 
     dates = messages_by_date["date"].to_list()
     values = messages_by_date["count"].to_list()
@@ -247,8 +252,8 @@ def create_timeline_chart(messages_by_date: pl.DataFrame) -> go.Figure:
             y=values,
             fill="tozeroy",
             fillcolor="rgba(59, 130, 246, 0.1)",
-            line={"color": COLORS["blue"], "width": 2},
-            mode="lines",
+            line={"color": "#5477aa", "width": 1},
+            mode="lines" if len(dates) > 1 else "markers",
             name="Messages",
             hovertemplate="<b>%{x|%b %d}</b>: %{y:,} msgs<extra></extra>",
         )
@@ -262,14 +267,32 @@ def create_timeline_chart(messages_by_date: pl.DataFrame) -> go.Figure:
         show_legend=False,  # Single trace, no legend needed
     )
 
+    trend = messages_by_date["count"].rolling_mean(7, min_samples=1)
+    fig.add_scatter(
+        x=dates, y=trend.to_list(), mode="lines", name="7-day average",
+        line=dict(color="#5eead4", width=2.5),
+        hovertemplate="%{x|%b %d} · 7-day average %{y:.1f}<extra></extra>",
+    )
+    peaks = []
+    for day, count in messages_by_date.sort("count", descending=True, maintain_order=True).iter_rows():
+        if not peaks or (count and all(abs((day - d).days) > len(dates) / 7 for d in peaks)):
+            peaks.append(day)
+            fig.add_annotation(
+                x=day, y=count, text=f"{day:%b %d} · {count:,}",
+                font=dict(color="white"), bgcolor="#334155", borderpad=4,
+                ax=45 if day <= dates[len(dates)//2] else -45, ay=-28,
+            )
+            if len(peaks) == 2:
+                break
+    layout["margin"]["t"] = 55
     # Generate month ticks for the date range using Polars
     if dates:
         min_date = min(dates)
         max_date = max(dates)
 
         # Create first day of month for min_date
-        if isinstance(min_date, date_type):
-            first_of_month = date_type(min_date.year, min_date.month, 1)
+        if isinstance(min_date, date):
+            first_of_month = date(min_date.year, min_date.month, 1)
         else:
             first_of_month = min_date.replace(day=1)
 
@@ -336,9 +359,7 @@ def create_top_users_chart(top_messagers: list[tuple[str, int]]) -> go.Figure:
                 "color": colors,
                 "line": {"width": 0},
             },
-            text=[f"{c:,} ({p:.1f}%)" for c, p in zip(counts, percentages, strict=False)],
-            textposition="outside",
-            textfont={"color": COLORS["text_muted"], "size": 10},
+
             customdata=percentages,
             hovertemplate="<b>%{y}</b>: %{x:,} msgs (%{customdata:.1f}%)<extra></extra>",
         )
@@ -352,7 +373,14 @@ def create_top_users_chart(top_messagers: list[tuple[str, int]]) -> go.Figure:
         show_legend=False,
     )
     layout["margin"]["l"] = 140
-    layout["margin"]["r"] = 80  # More space for percentage labels
+    layout["margin"]["r"] = 168
+    layout["yaxis"].update(type="category", automargin=True)
+    for user, count, share in zip(users, counts, percentages, strict=True):
+        for offset, label in [(82, f"{count:,}"), (152, f"{share:.1f}%")]:
+            fig.add_annotation(
+                xref="paper", x=1, xshift=offset, xanchor="right", y=user,
+                text=label, showarrow=False, font=dict(size=14, color="#fafafa"),
+            )
     layout["bargap"] = 0.3
 
     fig.update_layout(**layout)
@@ -484,7 +512,7 @@ def create_hourly_heatmap(hourly_activity_by_user: pl.DataFrame, max_users: int 
             x=list(range(24)),
             y=top_user_names,
             colorscale=[
-                [0, COLORS["background"]],
+                [0, "#343440"],
                 [0.3, "rgba(59, 130, 246, 0.3)"],
                 [0.6, "rgba(59, 130, 246, 0.6)"],
                 [1, COLORS["violet"]],
@@ -570,7 +598,6 @@ def create_calendar_heatmap(messages_by_date: pl.DataFrame) -> go.Figure:
     Uses pure Plotly with Polars - no pandas or plotly-calplot dependency needed.
     This avoids numpy binary incompatibility issues in Google Colab.
     """
-    from datetime import timedelta
 
     if len(messages_by_date) == 0:
         # Return empty figure if no data
@@ -606,10 +633,10 @@ def create_calendar_heatmap(messages_by_date: pl.DataFrame) -> go.Figure:
     hover_texts = []
     actual_dates = []
 
-    current_date = start_date
+    current_date = min_date
     week_num = 0
 
-    while current_date <= end_date:
+    while current_date <= max_date:
         day_of_week = (current_date.weekday() + 1) % 7  # Convert to Sun=0, Sat=6
 
         x_weeks.append(week_num)
@@ -635,16 +662,18 @@ def create_calendar_heatmap(messages_by_date: pl.DataFrame) -> go.Figure:
         go.Heatmap(
             x=x_weeks,
             y=y_days,
-            z=z_values,
+            z=z_values, zmin=0, zmax=max(counts), hoverongaps=False,
             colorscale=[
-                [0, COLORS["background"]],
+                [0, "#343440"],
                 [0.1, "rgba(59, 130, 246, 0.2)"],
                 [0.3, "rgba(59, 130, 246, 0.5)"],
                 [0.6, "rgba(59, 130, 246, 0.8)"],
                 [0.8, COLORS["blue"]],
                 [1, COLORS["violet"]],
             ],
-            showscale=False,
+            showscale=True,
+            colorbar=dict(thickness=10, len=1, tickfont=dict(color="#e4e4e7"),
+                          tickvals=sorted({round(max(counts)*i/4) for i in range(5)})),
             hovertext=hover_texts,
             hovertemplate="%{hovertext}<extra></extra>",
             xgap=4,
@@ -832,7 +861,7 @@ def create_emoji_chart(top_emojis: list[tuple[str, int]], max_emojis: int = 10) 
     return fig
 
 
-def create_user_sparkline(daily_activity: pl.Series, user_name: str) -> go.Figure:
+def create_user_sparkline(daily_activity: pl.Series, user_name: str, start: date | None = None) -> go.Figure:
     """Create a minimal sparkline chart for user activity over time."""
     # Fill missing dates with 0
     if len(daily_activity) == 0:
@@ -840,7 +869,7 @@ def create_user_sparkline(daily_activity: pl.Series, user_name: str) -> go.Figur
 
     # daily_activity is a polars Series with counts (dates are implicit from date range)
     values = daily_activity.to_list()
-    dates = list(range(len(values)))  # Use indices as x-axis
+    dates = [start + timedelta(days=i) if start else i + 1 for i in range(len(values))]
 
     # Apply 3-day rolling average for smoothing
     rolling_avg_series = pl.Series(values).rolling_mean(window_size=3, min_samples=1, center=True)
@@ -859,13 +888,15 @@ def create_user_sparkline(daily_activity: pl.Series, user_name: str) -> go.Figur
             },
             fill="tozeroy",
             fillcolor="rgba(59, 130, 246, 0.1)",
-            hovertemplate="<b>Day %{x}</b>: %{y:.0f} msgs<extra></extra>",
+            customdata=values,
+            hovertemplate=("<b>%{x|%b %d, %Y}</b>" if start else "Day %{x}")
+            + " · %{customdata} messages<br>Centered 3-day average %{y:.1f}<extra></extra>",
         )
     )
 
     # Get start and end for minimal x-axis labels
-    start_label = "Start"
-    end_label = "End"
+    start_label = dates[0].strftime("%b %d") if start else "Start"
+    end_label = dates[-1].strftime("%b %d") if start else "End"
     min_x = min(dates) if dates else 0
     max_x = max(dates) if dates else 1
 
@@ -873,7 +904,7 @@ def create_user_sparkline(daily_activity: pl.Series, user_name: str) -> go.Figur
         paper_bgcolor="rgba(0,0,0,0)",
         plot_bgcolor="rgba(0,0,0,0)",
         height=65,  # Very minimal height like a stock ticker
-        margin={"l": 0, "r": 0, "t": 0, "b": 20},
+        margin={"l": 24, "r": 24, "t": 2, "b": 20},
         xaxis={
             "visible": True,
             "showgrid": False,
@@ -882,7 +913,7 @@ def create_user_sparkline(daily_activity: pl.Series, user_name: str) -> go.Figur
             "tickmode": "array",
             "tickvals": [min_x, max_x],
             "ticktext": [start_label, end_label],
-            "tickfont": {"color": COLORS["text_muted"], "size": 9},
+            "tickfont": {"color": COLORS["text_muted"], "size": 11},
             "side": "bottom",
         },
         yaxis={
@@ -925,16 +956,16 @@ def create_user_hourly_sparkline(hourly_activity: pl.Series, user_name: str) -> 
         paper_bgcolor="rgba(0,0,0,0)",
         plot_bgcolor="rgba(0,0,0,0)",
         height=65,
-        margin={"l": 0, "r": 0, "t": 0, "b": 20},
+        margin={"l": 24, "r": 24, "t": 2, "b": 20},
         xaxis={
             "visible": True,
             "showgrid": False,
             "zeroline": False,
             "showticklabels": True,
             "tickmode": "array",
-            "tickvals": [12],
-            "ticktext": ["12pm"],
-            "tickfont": {"color": COLORS["text_muted"], "size": 9},
+            "tickvals": [0, 6, 12, 18, 23],
+            "ticktext": ["12am", "6am", "Noon", "6pm", "11pm"],
+            "tickfont": {"color": COLORS["text_muted"], "size": 11},
             "side": "bottom",
         },
         yaxis={
@@ -954,7 +985,7 @@ def create_wordcloud_chart(
     width: int = 1200,
     height: int = 500,
     max_words: int = 150,
-    random_seed: int | None = None,
+    random_seed: int | None = 42,
 ) -> str:
     """
     Create a word cloud visualization as a base64-encoded PNG.
@@ -1012,7 +1043,7 @@ def create_wordcloud_chart(
         max_words=max_words,
         min_font_size=12,
         max_font_size=120,
-        prefer_horizontal=0.8,
+        prefer_horizontal=0.97,
         relative_scaling=0.5,
         margin=10,
         mode="RGB",

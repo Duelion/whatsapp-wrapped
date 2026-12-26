@@ -27,8 +27,9 @@ def test_view_reuse_escapes_titles_and_builds_only_visible_charts(monkeypatch):
     assert "A &amp; &lt;B&gt;" in desktop
     assert "Second" in fixed
     for html in (desktop, fixed):
-        assert html.count("https://cdn.plot.ly/") == 1
-        assert html.count("Plotly.newPlot(") == 7
+        assert '<script src="https://cdn.plot.ly/' not in html
+        assert html.count("plotly.js v") == 1
+        assert html.count('class="plotly-graph-div"') == 7
 
 
 def test_chart_collection_includes_script_on_first_requested_figure():
@@ -36,8 +37,8 @@ def test_chart_collection_includes_script_on_first_requested_figure():
     keys = ("emojis", "monthly", "top_users")
     parts = collection.to_html_dict(keys=keys)
     assert parts["emojis"] == ""
-    assert "cdn.plot.ly" in parts["monthly"]
-    assert "cdn.plot.ly" not in parts["top_users"]
+    assert "plotly.js v" in parts["monthly"]
+    assert "plotly.js v" not in parts["top_users"]
     assert collection.monthly is collection.monthly
 
 
@@ -84,3 +85,24 @@ def test_stickers_share_attachment_summary_and_profile_counts():
     assert html.count("Photos <b>1</b>") == 2
     assert "Videos <b>" not in html
     assert data.analytics.total_attachments == 3
+
+
+def test_calendar_and_trend_keep_only_in_range_quiet_days():
+    rows = parse_chat(
+        "24/01/2026, 10:01 - Kim: Hey\n"
+        "26/01/2026, 10:01 - Pat: Hello\n"
+        "26/01/2026, 10:03 - Kim: Nice"
+    )
+    stats = analyze_chat(rows)
+    figures = ChartCollection(stats)
+    assert list(figures.timeline.data[0].y) == [1, 0, 2]
+    assert list(figures.timeline.data[1].y) == [1, 0.5, 1]
+    assert list(figures.calendar_heatmap.data[0].z) == [1, 0, 2]
+    assert len(figures.top_users.layout.annotations) == 4
+    data = prepare_report(stats, get_chat_metadata(rows), quiet=True)
+    html = render_report(data, quiet=True)
+    assert "2 of 3 days" in html
+    assert "2m</div>" in html
+    assert "Short &amp; Sweet" in html
+    assert "Fastest average response time" not in html
+    assert "Centered 3-day average" in html

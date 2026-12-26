@@ -236,7 +236,7 @@ async function done(cached=false){
  $('preview').parentElement.hidden=!result.preview;
  $('preview').hidden=!result.preview;if(result.preview)$('preview').src='data:image/jpeg;base64,'+result.preview;
  $('files').replaceChildren();
- for(const [key,label,info] of [['desktop','Interactive HTML','Explore charts in a desktop browser.'],['static','Static HTML','Fixed layout. Zoom and pan on a phone.'],['zip','Download both as ZIP','']]){
+ for(const [key,label,info] of [['desktop','Interactive HTML','Explore charts offline in a desktop browser.'],['static','Static HTML','Fixed layout. Zoom and pan on a phone.'],['zip','Download both as ZIP','']]){
   let f=result.files[key];if(!f)continue;
   $('files').append(button(label+' ↓  ·  '+Math.ceil(f.size/1024)+' KB',()=>download(key),key==='zip'?'primary':''),node('p',info))
  }

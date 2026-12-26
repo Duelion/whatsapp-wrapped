@@ -6,7 +6,7 @@ from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader
 
-from .analytics import ChatAnalytics, calculate_badges, format_hour, get_hour_emoji
+from .analytics import BADGE_DEFINITIONS, ChatAnalytics, calculate_badges, format_hour, get_hour_emoji
 from .charts import (
     ChartCollection,
     chart_to_html,
@@ -54,6 +54,67 @@ def get_template_dir() -> Path:
     return Path(__file__).parent / "templates"
 
 
+def _observations(a: ChatAnalytics, counts: dict[str, int]) -> dict:
+    """Short, factual comparisons shared by both downloadable formats."""
+    users = a.user_stats
+    notes = {}
+    ranking = ""
+    if len(users) > 1:
+        first, second = users[:2]
+        gap = first.total_messages - second.total_messages
+        share = (first.total_messages + second.total_messages) / a.total_messages
+        lead = f"{gap:,} messages separated" if gap != 1 else "One message separated"
+        ranking = (f"{lead} {first.name} and {second.name}." if gap else
+                   f"{first.name} and {second.name} tied for first.")
+        ranking += f" Together they sent {share:.1%} of all messages."
+
+    longest = max(u.longest_streak_days for u in users)
+    for i, user in enumerate(users):
+        note = None
+        # Prefer a close finish over a generic volume statistic.
+        if i + 1 < len(users):
+            following = users[i + 1]
+            gap = user.total_messages - following.total_messages
+            if gap == 0:
+                note = f"Tied with {following.name} on message count."
+            elif gap <= user.total_messages * .02:
+                unit = "message" if gap == 1 else "messages"
+                note = f"Finished {gap:,} {unit} ahead of {following.name}."
+        if note is None:
+            shares = [
+                (user.message_types[k] / counts[k], k)
+                for k in ATTACHMENTS if counts.get(k) and user.message_types.get(k, 0) >= 5
+            ]
+            share, kind = max(shares, default=(0, ""))
+            if share >= .25:
+                label = ATTACHMENTS[kind] if kind == "gif" else ATTACHMENTS[kind].lower()
+                note = f"Sent {user.message_types[kind]:,} of {counts[kind]:,} {label} ({share:.1%})."
+            elif user.longest_streak_days > 1 and user.longest_streak_days == longest:
+                note = f"Kept the chat going for {user.longest_streak_days} consecutive days."
+            elif user.message_types.get("image", 0) >= 100:
+                note = f'Shared {user.message_types["image"]:,} photos.'
+        notes[user.name] = note or f"Peak hour · {format_hour(user.most_active_hour)}"
+
+    session = a.longest_conversation
+    seconds = int((session["end"] - session["start"]).total_seconds())
+    hours, rest = divmod(seconds, 3600)
+    minutes, seconds = divmod(rest, 60)
+    duration = " ".join(f"{n}{unit}" for n, unit in [(hours,"h"),(minutes,"m"),(seconds,"s")] if n)
+    weekdays = dict(a.messages_by_weekday.iter_rows())
+    high = weekdays[a.most_active_day]
+    low_day = min(weekdays, key=weekdays.get)
+    low = weekdays[low_day]
+    rhythm = f"{a.most_active_day} led with {high:,} messages."
+    if high == low:
+        rhythm = f"Every weekday recorded {high:,} messages."
+    elif low and high / low >= 1.05:
+        rhythm += f" That’s {high / low:.1f} times the total for {low_day}."
+    return dict(notes=notes, ranking=ranking, duration=duration or "0s",
+                active=a.messages_by_date.height, weekday_total=high, rhythm=rhythm,
+                peak=a.messages_by_hour["count"].max(), session=session,
+                words=a.word_frequencies.head(5).rows())
+
+
 def render_report(
     report_data: ReportData,
     fixed_layout: bool = False,
@@ -87,6 +148,8 @@ def render_report(
 
     counts = dict(report_data.analytics.message_type_counts.iter_rows())
     return template.render(
+        **_observations(report_data.analytics, counts),
+        definitions=BADGE_DEFINITIONS.values(),
         attachment_labels={k: v for k, v in ATTACHMENTS.items() if counts.get(k)},
         attachment_counts=counts,
         metadata=report_data.metadata,
@@ -122,7 +185,9 @@ def prepare_report(
     user_sparklines = {}
     user_hourly_sparklines = {}
     for user_stat in analytics.user_stats:
-        sparkline_fig = create_user_sparkline(user_stat.daily_activity, user_stat.name)
+        sparkline_fig = create_user_sparkline(
+            user_stat.daily_activity, user_stat.name, analytics.messages_by_date["date"][0]
+        )
         user_sparklines[user_stat.name] = chart_to_html(sparkline_fig, include_plotlyjs=False)
 
         hourly_sparkline_fig = create_user_hourly_sparkline(

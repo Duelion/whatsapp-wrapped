@@ -143,6 +143,15 @@ class Session:
         self.title = title
         self.metadata = get_chat_metadata(rows, title)
         self.stats = analyze_chat(rows)
+        if anonymous:
+            # Use the same tokenization as the word cloud, before any rendering.
+            import polars as pl
+
+            names = members + list(mapping.values()) + self.chat.messages["name_original"].unique().to_list()
+            tokens = pl.Series(names).str.to_lowercase().str.extract_all(r"\p{L}+").explode()
+            self.stats.word_frequencies = self.stats.word_frequencies.filter(
+                ~pl.col("word").is_in(tokens.drop_nulls().unique().to_list())
+            )
         self.key = key
         self.times["Analysis"] = round(perf_counter() - t, 3)
         return {"cached": False}
