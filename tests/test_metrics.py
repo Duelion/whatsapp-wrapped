@@ -108,3 +108,17 @@ def test_normalization_preserves_distinct_senders():
     )
     assert df["name"].to_list() == ["Alex!", "Alex?", "🐱"]
     assert analyze_chat(df).total_members == 3
+
+
+def test_cloud_combines_accent_variants_and_preserves_enye():
+    rows = parse_chat(
+        "24/01/2026, 10:01 - Pat: miércoles MIERCOLES mie\u0301rcoles "
+        "pingüino pinguino caña cana can\u0303a"
+    )
+    result = analyze_chat(rows)
+    cloud = dict(result.word_frequencies.iter_rows())
+    assert cloud["miercoles"] == 3
+    assert cloud["pinguino"] == 2
+    assert cloud["caña"] == 2
+    assert cloud["cana"] == 1
+    assert result.total_words == 8

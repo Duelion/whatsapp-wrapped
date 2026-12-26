@@ -122,7 +122,7 @@ def test_custom_cloud_exclusions_and_cache(tmp_path):
     original = app.stats
     app.desktop()
     assert app.analyze(*opts)["cached"]
-    assert not app.analyze(*opts, "JAIME, Café\ncoffee, jaime")["cached"]
+    assert not app.analyze(*opts, "JAIME, CAFE\ncoffee, jaime")["cached"]
     assert app.stats.word_frequencies["word"].to_list() == ["jaimecito"]
     assert original.total_words == app.stats.total_words == 4
     app.analyze(*opts, "jaime jaimecito café coffee")

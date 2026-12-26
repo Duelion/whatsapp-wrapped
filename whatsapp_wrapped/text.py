@@ -254,12 +254,24 @@ def _stopwords() -> frozenset[str]:
 
     stopwords.update(laughing_bases)
 
-    return frozenset(stopwords)
+    normalized = pl.DataFrame({"word": list(stopwords)}).select(_cloud_key(pl.col("word")))
+    return frozenset(normalized["word"])
+
+
+def _cloud_key(text: pl.Expr) -> pl.Expr:
+    """Fold Latin accents while preserving Spanish ñ and other writing systems."""
+    return (
+        text.str.to_lowercase()
+        .str.normalize("NFD")
+        .str.replace_all("n\u0303", "ñ", literal=True)
+        .str.replace_all(r"([a-z])\p{M}+", "${1}")
+        .str.normalize("NFC")
+    )
 
 
 def word_tokens(text: pl.Expr) -> pl.Expr:
     """Use identical word boundaries for cloud entries and exclusions."""
-    return text.str.to_lowercase().str.extract_all(r"\p{L}+")
+    return _cloud_key(text).str.extract_all(r"\p{L}+")
 
 
 def extract_word_frequencies(df: pl.DataFrame, min_word_length: int = 3) -> pl.DataFrame:

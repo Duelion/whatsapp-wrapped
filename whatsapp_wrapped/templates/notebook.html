@@ -67,7 +67,7 @@
 <div class="row" style="margin:16px 0"><label>Year<select id="year"></select></label><label class="grow">Report name<input id="title" class="grow" maxlength="90"></label></div>
 <label for="ignore">Words to ignore in the word cloud (optional)</label>
 <textarea id="ignore" rows="2" style="width:100%;resize:vertical;margin-top:6px" placeholder="e.g. Alex, Sam, coffee" aria-describedby="ignore-help"></textarea>
-<small id="ignore-help">Separate words with commas or new lines. Each word is matched regardless of case. This also filters the top words list and keeps the total word count unchanged.</small>
+<small id="ignore-help">Separate words with commas or new lines. Matching ignores case and accents (miércoles = miercoles). The letter ñ stays distinct from n. This also filters the top words list and keeps the total word count unchanged.</small>
 <details><summary id="coverage"></summary><p id="quality"></p></details>
 <div class="row spread"><b>Participants</b><div class="row"><button id="all" class="quiet">Select all</button><button class="quiet" id="none">Clear</button><select id="order" aria-label="Sort by"><option>Most messages</option><option>Name</option></select></div></div>
 <div class="list"><table><thead><tr><th>Include</th><th>Messages</th><th>Year share</th><th class="rename" hidden>Report name</th></tr></thead><tbody id="members"></tbody></table></div>
