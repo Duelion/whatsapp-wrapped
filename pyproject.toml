@@ -1,6 +1,6 @@
 [project]
 name = "whatsapp-wrapped"
-version = "1.0.1"
+version = "1.1.0"
 description = "A beautiful visualization project inspired by Spotify Wrapped, but for WhatsApp group chats"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -24,10 +24,7 @@ dependencies = [
     "polars>=1.0.0",
     "plotly>=5.14.0",
     "wordcloud>=1.9.0",
-    "pillow>=10.0.0",
-    "python-dateutil>=2.8.0",
     "jinja2>=3.1.0",
-    "nest-asyncio>=1.5.0",
     "stop-words>=2018.7.23",
 ]
 

@@ -2739,15 +2739,12 @@ wheels = [
 
 [[package]]
 name = "whatsapp-wrapped"
-version = "1.0.0"
+version = "1.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "jinja2" },
-    { name = "nest-asyncio" },
-    { name = "pillow" },
     { name = "plotly" },
     { name = "polars" },
-    { name = "python-dateutil" },
     { name = "stop-words", version = "2018.7.23", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "stop-words", version = "2025.11.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "wordcloud" },
@@ -2775,12 +2772,9 @@ requires-dist = [
     { name = "ipykernel", marker = "extra == 'dev'", specifier = ">=6.23.0" },
     { name = "jinja2", specifier = ">=3.1.0" },
     { name = "jupyter", marker = "extra == 'dev'", specifier = ">=1.0.0" },
-    { name = "nest-asyncio", specifier = ">=1.5.0" },
-    { name = "pillow", specifier = ">=10.0.0" },
     { name = "playwright", marker = "extra == 'static'", specifier = ">=1.40.0" },
     { name = "plotly", specifier = ">=5.14.0" },
     { name = "polars", specifier = ">=1.0.0" },
-    { name = "python-dateutil", specifier = ">=2.8.0" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.1.0" },
     { name = "stop-words", specifier = ">=2018.7.23" },
     { name = "wordcloud", specifier = ">=1.9.0" },

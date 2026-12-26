@@ -4,20 +4,30 @@ WhatsApp Wrapped - A visualization project for WhatsApp group chats
 Generate beautiful terminal-aesthetic reports from WhatsApp chat exports.
 """
 
-__version__ = "1.0.0"
+from importlib.metadata import PackageNotFoundError, version
 
-from .analytics import ChatAnalytics, UserStats, analyze_chat
-from .charts import ChartCollection
-from .generator import generate_full_report, generate_html_report
-from .parser import ChatMetadata, parse_whatsapp_export
+try:
+    __version__ = version("whatsapp-wrapped")
+except PackageNotFoundError:
+    __version__ = "uninstalled"
 
-__all__ = [
-    "parse_whatsapp_export",
-    "ChatMetadata",
-    "analyze_chat",
-    "ChatAnalytics",
-    "UserStats",
-    "ChartCollection",
-    "generate_html_report",
-    "generate_full_report",
-]
+# Keep parsing and notebook startup independent of the chart stack.
+_EXPORTS = {
+    "parser": ("ChatMetadata", "parse_whatsapp_export"),
+    "analytics": ("ChatAnalytics", "UserStats", "analyze_chat"),
+    "charts": ("ChartCollection",),
+    "generator": ("generate_full_report", "generate_html_report"),
+    "report": ("ReportData", "prepare_report", "render_report"),
+}
+__all__ = [item for names in _EXPORTS.values() for item in names]
+
+
+def __getattr__(name):
+    from importlib import import_module
+
+    for module, names in _EXPORTS.items():
+        if name in names:
+            value = getattr(import_module(f".{module}", __name__), name)
+            globals()[name] = value
+            return value
+    raise AttributeError(name)

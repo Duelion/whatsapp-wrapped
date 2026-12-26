@@ -13,6 +13,8 @@ from zipfile import ZipFile
 
 import polars as pl
 
+from .content import with_content_fields
+
 
 @dataclass
 class ChatMetadata:
@@ -162,6 +164,8 @@ def _load_from_zip(zip_path: Path) -> str:
             raise ValueError("No chat text file found in the zip archive")
 
         # Read the first matching file
+        if zf.getinfo(chat_files[0]).file_size > 256 * 1024**2:
+            raise ValueError("Chat text exceeds 256 MiB. Export a shorter conversation.")
         chat_binary = zf.read(chat_files[0])
 
         # Try different encodings
@@ -205,6 +209,13 @@ def _parse_timestamp(
         date_formats = DATE_FORMATS
 
     timestamp_str = timestamp_str.strip()
+
+    # Most lines in one export share an already normalized timestamp format.
+    if cached_format and cached_format[0] and timestamp_str[-1:].isdigit() and ":" in timestamp_str:
+        try:
+            return datetime.strptime(timestamp_str, cached_format[0])
+        except ValueError:
+            pass
 
     # Normalize AM/PM variations (e.g., "am" -> "AM", "11PM" -> "11 PM", "3:30 A.M." -> "3:30 AM")
     # Handle A.M./P.M. with periods first
@@ -285,58 +296,95 @@ def _detect_date_order(raw_text: str) -> str:
     return "ambiguous"
 
 
-# Media keywords mapped to their type - used for language-agnostic detection
-# If a short message (2-3 words) starts with one of these, it's a media placeholder
-MEDIA_KEYWORDS = {
-    "video": "video",
-    "vídeo": "video",
-    "image": "image",
-    "imagen": "image",
-    "foto": "image",
-    "photo": "image",
-    "audio": "audio",
-    "sticker": "sticker",
-    "gif": "gif",
-    "document": "document",
-    "documento": "document",
-    "contact": "contact",  # handles "contact card ..."
-    "media": "image",  # generic <Media omitted>
-    "multimedia": "image",  # Spanish Android: <Multimedia omitido>
-    "location": "location",
-    "ubicación": "location",
-}
+# Some iOS notices have the same timestamp and sender fields as messages.
+# Match the export's direction mark AND a complete event, never a sender name.
+_MARK = r"[\u200e\u200f]"
+_NOTICE = (
+    r"(?i)^(?:"
+    r"you(?:['’]re| are) (?:now|no longer) an admin|you were added|"
+    r"(?:ya no eres|ahora eres) (?:un )?admin(?:istrador(?:a)?)?|"
+    r".+ (?:pinned|unpinned) a message|.+ (?:fijó|desfijó) un mensaje|"
+    r".+ (?:left|salió(?: del grupo)?|joined using this group['’]s invite link)|"
+    r".+ (?:added|removed|añadió a|eliminó a) .+|"
+    r".+ (?:created (?:this )?group|creó el grupo|changed the subject|cambió el asunto)(?: .+)?|"
+    r".+ (?:changed this group['’]s (?:icon|settings)|(?:changed|deleted) the group description|"
+    r"cambió (?:el ícono|la descripción) del grupo)|"
+    r".+ started a (?:voice|video) call|(?:missed )?(?:video|voice) call(?:\. .+ joined)?|"
+    r"this message was deleted(?: by admin .+)?|you deleted this message(?: as admin)?|"
+    r"(?:se eliminó|eliminaste) este mensaje|"
+    r"only messages that mention or people share with @meta ai can be read by meta\.(?s:.*)"
+    r")[.!]?$"
+)
 
 
-def _classify_message_type(message: str) -> str:
-    """
-    Classify the type of a WhatsApp message.
+def _notice_expr() -> pl.Expr:
+    raw = pl.col("message")
+    marked = raw.str.contains("^" + _MARK)
+    clean = raw.str.replace_all(_MARK, "").str.replace_all(r"[ \t]+", " ").str.strip_chars()
+    encryption = clean.str.contains(
+        r"^(Messages and calls are end-to-end encrypted|Los mensajes y las llamadas están cifrados)"
+    )
+    return (encryption | (marked & clean.str.contains(_NOTICE))).fill_null(False)
 
-    Uses a language-agnostic approach: if a short message (2-3 words) starts with
-    a media keyword, it's treated as that media type regardless of language.
 
-    Returns one of: 'text', 'image', 'video', 'audio', 'sticker', 'gif', 'link', 'document', 'contact', 'location'
-    """
-    # Strip Unicode direction marks (LRM/RLM) that WhatsApp adds
-    clean_msg = message.strip("\u200e\u200f").strip()
+def _parse_timestamps(values: list[str], formats: list[str]) -> pl.Series:
+    """Parse a uniform export in one batch, preserving the scalar parser for mixed formats."""
+    cached = [None]
+    _parse_timestamp(values[0], formats, cached)
+    fmt = cached[0]
+    if fmt:
+        stamps = pl.Series("timestamp", values)
+        # Chrono permits short years for %Y and leap seconds. Python's %y
+        # switches centuries at 69 rather than 70. Guard the differences.
+        widths = {"%Y": r"\d{4}", "%y": r"\d{2}", "%p": "[AaPp][Mm]", "%S": "[0-5]?[0-9]"}
+        pattern = re.sub(r"%[a-zA-Z]", lambda m: widths.get(m[0], r"\d{1,2}"), re.escape(fmt).replace(r"\ ", " "))
+        if stamps.str.contains("^" + pattern + "$").all():
+            parsed = stamps.str.to_datetime(fmt, strict=False, cache=False)
+            if not parsed.null_count() and ("%Y" not in fmt or parsed.dt.year().min() >= 1):
+                if "%y" in fmt:
+                    parsed = parsed.to_frame().select(
+                        pl.when(pl.col("timestamp").dt.year() == 2069)
+                        .then(pl.col("timestamp").dt.offset_by("-100y"))
+                        .otherwise(pl.col("timestamp")).alias("timestamp")
+                    ).to_series()
+                return parsed
+    # A change of format can affect which interpretation wins on subsequent
+    # ambiguous dates, so replay in source order, including invalid headers.
+    cached = [None]
+    return pl.Series("timestamp", [_parse_timestamp(v, formats, cached) for v in values],
+                     dtype=pl.Datetime)
 
-    # Handle angle bracket format: <Media omitted>
-    if clean_msg.startswith("<") and clean_msg.endswith(">"):
-        clean_msg = clean_msg[1:-1].strip()
 
-    # Check for links first (they can be longer)
-    if re.search(r"https?://", message):
-        return "link"
-
-    # Split into words and check if it's a short media placeholder
-    words = clean_msg.lower().split()
-
-    # Media placeholders are 1-3 words with a media keyword as first word
-    if 1 <= len(words) <= 3:
-        first_word = words[0]
-        if first_word in MEDIA_KEYWORDS:
-            return MEDIA_KEYWORDS[first_word]
-
-    return "text"
+def _records(lines: list[str], index: int, formats: list[str]) -> pl.DataFrame | None:
+    header = re.compile(MESSAGE_PATTERNS[index])
+    event = re.compile(SYSTEM_MESSAGE_PATTERNS[index])
+    stamps, names, bodies, events, positions = [], [], [], [], []
+    for pos, line in enumerate(lines):
+        match = header.match(line) or event.match(line)
+        if match:
+            system = match.re is event
+            positions.append(pos)
+            stamps.append(match[1])
+            names.append("System" if system else match[2].strip())
+            bodies.append(match[2 if system else 3].strip())
+            events.append(system)
+        elif bodies:
+            bodies[-1] += "\n" + line.strip()
+    if not stamps:
+        return None
+    timestamps = _parse_timestamps(stamps, formats)
+    if timestamps.null_count():
+        # Invalid headers belong to the preceding body, including multiline text.
+        previous = None
+        for i, invalid in enumerate(timestamps.is_null()):
+            if not invalid:
+                previous = i
+            elif previous is not None:
+                end = positions[i+1] if i+1 < len(positions) else len(lines)
+                bodies[previous] += "".join("\n" + line.strip() for line in lines[positions[i]:end])
+    df = pl.DataFrame({"timestamp": timestamps, "name": names, "message": bodies,
+                       "is_system": events}).drop_nulls("timestamp")
+    return None if df.is_empty() else df
 
 
 def parse_chat(raw_text: str) -> pl.DataFrame:
@@ -347,14 +395,9 @@ def parse_chat(raw_text: str) -> pl.DataFrame:
         raw_text: Raw chat text content
 
     Returns:
-        DataFrame with columns: timestamp, name, message, message_type
+        DataFrame including timestamp, name, message, message_type and is_system
     """
-    messages = []
-
-    # Split by newlines that start a new message (with timestamp)
-    # Handle both \r\n and \n line endings
-    raw_text = raw_text.replace("\r\n", "\n")
-    lines = raw_text.split("\n")
+    lines = [line.lstrip("\u200e\u200f") for line in raw_text.splitlines()]
 
     # Detect date order (DD/MM vs MM/DD) to prioritize correct formats
     date_order = _detect_date_order(raw_text)
@@ -376,166 +419,42 @@ def parse_chat(raw_text: str) -> pl.DataFrame:
         date_formats_to_use = mm_first + year_first + dd_first
     # If ambiguous, keep original order (DD/MM first by default)
 
-    # Try different patterns to find the right one for this export
-    for pattern_idx, pattern in enumerate(MESSAGE_PATTERNS):
-        # Split text into potential message blocks
-        # Messages can span multiple lines, so we need to handle continuations
-        current_message = None
-        cached_format = [None]  # Mutable cache for date format
-
-        for line_idx, line in enumerate(lines):
-            # Strip Unicode direction marks (LRM/RLM) that can appear at line start
-            line = line.lstrip("\u200e\u200f")
-
-            match = re.match(pattern, line)
-
-            # If user message pattern doesn't match, try system message pattern
-            is_system = False
-            if not match and pattern_idx < len(SYSTEM_MESSAGE_PATTERNS):
-                system_pattern = SYSTEM_MESSAGE_PATTERNS[pattern_idx]
-                match = re.match(system_pattern, line)
-                is_system = True
-
-            if match:
-                # Save previous message if exists
-                if current_message:
-                    messages.append(current_message)
-
-                if is_system:
-                    # System message: timestamp, message_text
-                    timestamp_str, message = match.groups()
-                    name = "System"  # Mark as system message
-                else:
-                    # User message: timestamp, name, message
-                    timestamp_str, name, message = match.groups()
-
-                timestamp = _parse_timestamp(timestamp_str, date_formats_to_use, cached_format)
-
-                if timestamp:
-                    current_message = {
-                        "timestamp": timestamp,
-                        "name": name.strip(),
-                        "message": message.strip(),
-                    }
-                else:
-                    # If we can't parse the timestamp, treat as continuation
-                    if current_message:
-                        current_message["message"] += "\n" + line.strip()
-            elif current_message:
-                # Continuation of previous message
-                current_message["message"] += "\n" + line.strip()
-
-        # Don't forget the last message
-        if current_message:
-            messages.append(current_message)
-
-        # If we found messages with this pattern, we're done
-        if messages:
+    for index in range(len(MESSAGE_PATTERNS)):
+        df = _records(lines, index, date_formats_to_use)
+        if df is not None:
             break
-
-    if not messages:
+    else:
         raise ValueError(
             "Could not parse any messages from the chat. The format may not be supported."
         )
 
-    # Create DataFrame
-    df = pl.DataFrame(messages)
-
-    # Store original names and use cleaned names for analytics
-    # Note: Assumes 'name_original' doesn't exist in the parsed messages
-    # (which is guaranteed by our message parsing logic)
-    df = df.with_columns([
-        pl.col("name").alias("name_original"),
-        pl.col("name").str.replace_all(r"[^\w\s]", "").str.strip_chars().alias("name")
-    ])
-
-    # Classify message types using language-agnostic heuristic:
-    # If a short message (2-3 words) starts with a media keyword, it's that media type.
-    # This works across all WhatsApp localizations without needing translation lists.
-    #
-    # Pattern structure: ^[\u200e\u200f]*<?(keyword)(\s+\S+){1,2}>?$
-    # - Optional unicode direction marks at start
-    # - Optional < bracket
-    # - Media keyword
-    # - 1-2 more words (so total 2-3 words)
-    # - Optional > bracket
-
-    # Normalize: strip unicode marks, lowercase for matching
-    msg_normalized = (
-        pl.col("message")
-        .str.strip_chars("\u200e\u200f")
-        .str.strip_chars()
-        .str.to_lowercase()
-    )
-
+    # Keep the established display names unless normalization would merge
+    # senders (e.g. "Alex!" and "Alex?") or erase an emoji-only name.
     df = df.with_columns(
-        # Image: image, imagen, foto, photo, media (generic), multimedia (Spanish Android)
-        pl.when(msg_normalized.str.contains(r"^<?(image|imagen|foto|photo|media|multimedia)(\s+\S+){1,2}>?$"))
-        .then(pl.lit("image"))
-        # Video: video, vídeo
-        .when(msg_normalized.str.contains(r"^<?(video|vídeo)(\s+\S+){1,2}>?$"))
-        .then(pl.lit("video"))
-        # Audio: audio
-        .when(msg_normalized.str.contains(r"^<?audio(\s+\S+){1,2}>?$"))
-        .then(pl.lit("audio"))
-        # Sticker
-        .when(msg_normalized.str.contains(r"^<?sticker(\s+\S+){1,2}>?$"))
-        .then(pl.lit("sticker"))
-        # GIF
-        .when(msg_normalized.str.contains(r"^<?gif(\s+\S+){1,2}>?$"))
-        .then(pl.lit("gif"))
-        # Document: document, documento
-        .when(msg_normalized.str.contains(r"^<?(document|documento)(\s+\S+){1,2}>?$"))
-        .then(pl.lit("document"))
-        # Contact: contact (handles "contact card omitted" - 3 words)
-        .when(msg_normalized.str.contains(r"^<?contact(\s+\S+){1,2}>?$"))
-        .then(pl.lit("contact"))
-        # Location: location, ubicación (these use colon format)
-        .when(msg_normalized.str.contains(r"^<?(location|ubicación):"))
-        .then(pl.lit("location"))
-        # Links (check original message for URLs)
-        .when(pl.col("message").str.contains(r"https?://"))
-        .then(pl.lit("link"))
-        .otherwise(pl.lit("text"))
-        .alias("message_type")
+        pl.col("name").alias("name_original"),
+        pl.col("name").str.replace_all(r"[^\w\s]", "").str.strip_chars().alias("name"),
     )
+    df = df.with_columns(
+        pl.when((pl.col("name") == "") | (pl.col("name_original").n_unique().over("name") > 1))
+        .then(pl.col("name_original"))
+        .otherwise(pl.col("name"))
+        .alias("name")
+    )
+    return with_content_fields(df).with_columns(
+        (pl.col("is_system") | _notice_expr()).alias("is_system"),
+    ).sort("timestamp", maintain_order=True)
 
-    # Sort by timestamp
-    df = df.sort("timestamp")
 
-    return df
+def _empty_record(df: pl.DataFrame) -> pl.Expr:
+    return pl.col("is_empty") if "is_empty" in df.columns else pl.col("message").str.strip_chars().eq("")
 
 
 def filter_system_messages(df: pl.DataFrame) -> pl.DataFrame:
-    """
-    Remove system messages (group changes, etc.) from the DataFrame.
-
-    Args:
-        df: Parsed chat DataFrame
-
-    Returns:
-        DataFrame with system messages removed
-    """
-    system_patterns = [
-        r"añadió a",
-        r"added",
-        r"removed",
-        r"eliminó a",
-        r"left",
-        r"salió",
-        r"changed the subject",
-        r"cambió el asunto",
-        r"changed this group",
-        r"cambió el ícono",
-        r"created group",
-        r"creó el grupo",
-        r"Messages and calls are end-to-end encrypted",
-        r"Los mensajes y las llamadas están cifrados",
-    ]
-
-    pattern = "|".join(system_patterns)
-    # Filter out messages containing system patterns
-    return df.filter(~pl.col("message").str.contains(pattern, literal=False))
+    """Remove export events before computing membership or activity thresholds."""
+    if "is_system" in df.columns:
+        return df.filter(~pl.col("is_system") & ~_empty_record(df))
+    # External frames may predate the parser's explicit event flag.
+    return df.filter((pl.col("name") != "System") & ~_notice_expr() & ~_empty_record(df))
 
 
 def filter_bot_users(df: pl.DataFrame) -> pl.DataFrame:

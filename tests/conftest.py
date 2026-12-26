@@ -4,7 +4,6 @@ Pytest configuration and fixtures for WhatsApp Wrapped tests.
 
 import sys
 from datetime import timedelta
-from pathlib import Path
 
 import pytest
 
@@ -16,21 +15,21 @@ if sys.platform == "win32":
 
 
 @pytest.fixture(scope="session")
-def chat_file_path():
-    """Return the path to the WhatsApp chat export file."""
-    # Use the test data file in tests/data directory
-    test_data_dir = Path(__file__).parent / "data"
+def chat_file_path(tmp_path_factory):
+    """Run every test on a small, reproducible export, even on a clean clone."""
+    from datetime import datetime
+    from zipfile import ZipFile
 
-    # Look for .zip files first, then .txt files
-    chat_files = list(test_data_dir.glob("*.zip"))
-    if not chat_files:
-        chat_files = list(test_data_dir.glob("*.txt"))
-
-    if not chat_files:
-        pytest.skip("No WhatsApp chat export file (.zip or .txt) found in tests/data/ for testing")
-
-    # Use the first file found (there should only be one)
-    return chat_files[0]
+    path = tmp_path_factory.mktemp("exports") / "Example.zip"
+    start = datetime(2024, 12, 20, 9)
+    lines = ["20/12/2024, 08:00 - Alex: created group Example"]
+    for i in range(150):
+        when = start + timedelta(days=i, hours=i % 4)
+        name = "Alex" if i % 3 else "Sam"
+        lines.append(f"{when:%d/%m/%Y, %H:%M} - {name}: Weekend coffee plans ☕")
+    with ZipFile(path, "w") as archive:
+        archive.writestr("_chat.txt", "\n".join(lines))
+    return path
 
 
 @pytest.fixture(scope="session")

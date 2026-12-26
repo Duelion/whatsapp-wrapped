@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <strong>Create beautiful Spotify Wrapped-style visualizations for your WhatsApp group chats!</strong>
+  <strong>Turn a WhatsApp export into a year in review for your group.</strong>
 </p>
 
 <p align="center">
@@ -16,6 +16,8 @@
   <a href="https://duelion.github.io/whatsapp-wrapped/sample_report.html">
     <img src="https://img.shields.io/badge/🔍_View_Live_Sample_Report-4CAF50?style=for-the-badge&logoColor=white" alt="View Sample Report">
   </a>
+  <br>
+  <a href="https://github.com/Duelion/whatsapp-wrapped/raw/main/sample_report.html">Download the sample HTML</a>
 </p>
 
 ---
@@ -26,113 +28,79 @@
 
 ---
 
-## ✨ Features
+## What’s new in 1.1.0
 
-| | | |
-|:---:|:---:|:---:|
-| 📈 **Rich Analytics** | 🎨 **Interactive Charts** | 👥 **User Insights** |
-| Message counts, patterns & emoji stats | Beautiful Plotly visualizations | Top contributors & activity sparklines |
-| 📅 **Calendar Heatmaps** | 📄 **Multiple Formats** | 🔒 **100% Private** |
-| Year-at-a-glance activity view | HTML (Desktop), Static HTML (Mobile) | All processing stays on your device |
+- **One Colab cell** takes you from import to download, with setup progress, date coverage and excluded-record counts.
+- **Offline reports** include participant highlights, sticker counts, award definitions and a timeline that shows quiet days.
+- **Custom word filters** let you remove names and nicknames from the cloud and top words list. Accented and unaccented spellings count together.
+- **Clearer rankings** show each member’s message count and share of the conversation. The longest exchange and the busiest session are measured separately.
 
----
+## Quick start
 
-## 🚀 Get Started in 60 Seconds
+Choose [Google Colab](https://colab.research.google.com/github/Duelion/whatsapp-wrapped/blob/main/whatsapp_wrapped.ipynb) to run in a browser, or [run locally](#run-locally) to keep the export on your computer. Both routes produce offline HTML reports.
 
-### Option 1: Google Colab (Recommended)
+In WhatsApp, open the chat, choose **Export chat** and select **Without media**. Keep the original ZIP or TXT file. The report counts attachment markers, so you do not need to upload photos, videos or audio.
 
-Zero installation required — just upload your chat and get your report!
+### Google Colab
 
 <p align="center">
   <a href="https://colab.research.google.com/github/Duelion/whatsapp-wrapped/blob/main/whatsapp_wrapped.ipynb">
-    <img src="https://img.shields.io/badge/Open_in-Google_Colab-F9AB00?style=for-the-badge&logo=googlecolab&logoColor=white" alt="Open In Colab">
+    <img src="https://img.shields.io/badge/Open_in-Google_Colab-F9AB00?style=for-the-badge&logo=googlecolab&logoColor=white" alt="Open in Colab">
   </a>
 </p>
 
-### Option 2: Local Installation
+1. Press **▶ Start WhatsApp Wrapped** once. Allow about two minutes on a fresh runtime. You can import your chat while the browser for static reports installs.
+2. Choose a ZIP or TXT file up to 256 MiB. If the picker does not open, upload it in Colab’s **Files** sidebar, click **Refresh runtime files** and select the export.
+3. Choose a year and review **Data checks** for the date range and excluded records. Select participants, set a minimum message count or edit names. Give two entries the same display name to combine them.
+4. Optionally enter names or other words under **Words to ignore**. Separate them with commas or new lines. The cloud and top words list combine `miércoles` and `miercoles`, while `ñ` stays distinct from `n`. These filters leave word totals unchanged.
+5. Select **Generate my Wrapped**. Download either HTML file or both as a ZIP. Use **Change settings** to try different filters without uploading again.
+
+### Reading the reports
+
+| File | What to expect |
+| ---| ---|
+| Interactive HTML | Explore dates and counts by hovering over charts. Plotly is included, so charts work offline with JavaScript enabled. |
+| Static HTML | Pre-rendered charts work without JavaScript. On a phone, zoom and pan around the same desktop layout. |
+
+Use the section links to jump between highlights, vocabulary, rankings, participant profiles and activity. Stickers appear alongside other attachments. The timeline includes quiet days and a trailing seven-day average. The longest conversation is ranked by elapsed time. A gap of more than 30 minutes starts a new session.
+
+See [metric definitions and the Python API](ANALYSIS.md) and [supported export formats](SUPPORTED_FORMATS.md).
+
+## Run locally
+
+Install [uv](https://docs.astral.sh/uv/), then run the following commands with your export path. The locked environment uses Python 3.12.
 
 ```bash
-# 1. Clone the project
-git clone https://github.com/Duelion/whatsapp-wrapped.git && cd whatsapp-wrapped
-
-# 2. Generate your report (uv auto-installs dependencies)
-uv run whatsapp-wrapped your-chat.zip
+git clone https://github.com/Duelion/whatsapp-wrapped.git
+cd whatsapp-wrapped
+uv run --locked whatsapp-wrapped "chat.zip" --year 2026 --name "Group 2026" --output reports/
 ```
 
-> 💡 Don't have `uv`? Install it: `curl -LsSf https://astral.sh/uv/install.sh | sh` (macOS/Linux) or `irm https://astral.sh/uv/install.ps1 | iex` (Windows)
-
-**Available Options:**
-- `--name "My Group 2024"` - Custom report name and title displayed in the report
-- `--year 2024` - Filter messages to a specific year
-- `--static` - Generate mobile-friendly static HTML (requires optional `static` dependencies)
-- `--output reports/` - Custom output directory
-- `--quiet` - Suppress progress messages
-- `--help` - Show all available options
-
-#### Optional: Static HTML Generation
-
-For mobile-friendly reports that work without JavaScript, install the optional static HTML dependencies:
+To generate **both reports** with the same fixed layout as Colab, install WebKit once and enable the static extra.
 
 ```bash
-# Install with static HTML support
-uv pip install -e ".[static]"
-
-# Install Playwright's WebKit browser
-uv run playwright install webkit
+uv run --locked --extra static playwright install webkit
+uv run --locked --extra static whatsapp-wrapped "chat.zip" --year 2026 --min-messages 1 --fixed-layout --static --output reports/
 ```
 
-The `--static` flag will then generate a pre-rendered HTML file perfect for mobile devices.
+On Linux, use `playwright install --with-deps webkit` in the first command if system libraries are missing. Omit `--year` to include the full export. The CLI defaults to two messages per participant. Use `--min-messages 1` to include everyone, `--quiet` to suppress progress or `--help` for all options.
 
-> 💡 **Note:** On Linux, Playwright may require system dependencies. If you see a warning about missing dependencies, run: `sudo playwright install-deps webkit`
+## Privacy
 
----
+Colab sends the export to a Google-hosted runtime. Download reports before disconnecting. **Clear session** removes files created by the notebook. Files uploaded separately through the Files sidebar remain in the runtime. Avoid saving copies of the notebook with private output.
 
-## 📱 How to Export Your WhatsApp Chat
+Reports can reveal names, words and activity patterns. **Hide participant names** replaces display names and filters known name tokens from the cloud. Check the title, nicknames and remaining words before sharing. Keep exports and personal reports out of Git.
 
-1. Open WhatsApp → Go to your group chat
-2. Tap the group name → **More** → **Export chat**
-3. Choose **"Without Media"** for faster processing
-4. Save the `.zip` file and use it with WhatsApp Wrapped!
+## Development
 
----
-
-## 🔒 Privacy First
-
-Your conversations never leave your device. WhatsApp Wrapped:
-- ✅ Runs entirely offline (after install)
-- ✅ Never uploads or shares your data
-- ✅ Generates reports locally
-
----
-
-## 📦 Installation Options
-
-### Basic Installation (Recommended)
-
-The basic installation includes everything you need for interactive HTML reports:
+Use the [development notebook](https://colab.research.google.com/github/Duelion/whatsapp-wrapped/blob/dev/whatsapp_wrapped.ipynb) to test unreleased changes. Check **Diagnostics & timings** for the branch, revision and elapsed times. Restart the runtime when switching revisions.
 
 ```bash
-# Using pip
-pip install git+https://github.com/Duelion/whatsapp-wrapped.git
-
-# Using uv (faster)
-uv pip install git+https://github.com/Duelion/whatsapp-wrapped.git
+uv run --locked pytest
+uv run --locked ruff check whatsapp_wrapped tests
 ```
 
-### With Optional Features
-
-**Static HTML Generation** - For mobile-friendly reports without JavaScript:
-
-```bash
-pip install "git+https://github.com/Duelion/whatsapp-wrapped.git#egg=whatsapp-wrapped[static]"
-playwright install webkit
-```
-
-**Development** - For contributors:
-
-```bash
-pip install "git+https://github.com/Duelion/whatsapp-wrapped.git#egg=whatsapp-wrapped[dev]"
-```
+Tests use synthetic chats. No personal exports are required.
 
 ---
 
