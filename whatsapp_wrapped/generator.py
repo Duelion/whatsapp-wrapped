@@ -246,8 +246,8 @@ def write_notebook_report(
         (pl.col("timestamp").dt.year() == year) & pl.col("name").is_in(members)
     )
     metadata = get_chat_metadata(selected, filename)
-    data = build_report_data(selected, metadata)
-    _write_report(data, path, title, True, False, date_format="%Y-%m-%d %H:%M")
+    data = build_report_data(selected, metadata, quiet=True)
+    _write_report(data, path, title, True, True, date_format="%Y-%m-%d %H:%M")
     return metadata
 
 

@@ -6,7 +6,25 @@ from pathlib import Path
 import pytest
 
 from whatsapp_wrapped import generator
-from whatsapp_wrapped.colab import Chat
+from whatsapp_wrapped.colab import Chat, default_title, summary
+
+
+@pytest.mark.parametrize(
+    ("filename", "expected"),
+    [
+        ("WhatsApp Chat - Hiking.zip", "Hiking 2026"),
+        ("1-WhatsApp-Chat-Road-Trip.zip", "Road Trip 2026"),
+        ("_chat.txt", "Group chat 2026"),
+        ("WhatsApp Chat with Casey.txt", "Casey 2026"),
+    ],
+)
+def test_default_title(filename, expected):
+    assert default_title(filename, 2026) == expected
+
+
+def test_selection_summary():
+    assert summary(1, 1) == "1 message · 1 member"
+    assert summary(1234, 2) == "1,234 messages · 2 members"
 
 
 def test_year_selection_and_reuse(tmp_path, monkeypatch):
