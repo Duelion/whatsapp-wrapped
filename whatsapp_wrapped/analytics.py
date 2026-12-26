@@ -13,6 +13,7 @@ from itertools import pairwise
 
 import polars as pl
 
+from .content import with_content_fields
 from .text import EMOJI, word_count
 from .text import extract_emojis as extract_emojis
 from .text import extract_word_frequencies as extract_word_frequencies
@@ -33,6 +34,7 @@ class UserStats:
     longest_streak_days: int
     most_active_hour: int
     message_types: dict[str, int]
+    link_count: int
     activity_category: str  # "night_owl", "early_bird", "balanced"
     daily_activity: pl.Series  # Daily message counts for sparkline
     hourly_activity: pl.Series  # Hourly message counts (0-23) for daily pattern sparkline
@@ -76,6 +78,8 @@ class ChatAnalytics:
     busiest_day: tuple[str, int]  # (date_str, count)
     quietest_day: tuple[str, int]
     longest_conversation: dict  # Longest active session by elapsed time
+    total_attachments: int
+    total_links: int
     total_stickers: int  # total stickers sent
 
     # Word cloud data
@@ -83,13 +87,15 @@ class ChatAnalytics:
 
 
 def _prepare(df: pl.DataFrame) -> pl.DataFrame:
-    return df.select(
+    return with_content_fields(df).select(
         "name",
+        "link_count",
+        "attachment_type",
         "message_type",
         pl.col("timestamp").dt.date().alias("date"),
         pl.col("timestamp").dt.hour().alias("hour"),
         word_count(),
-        pl.col("message").fill_null("").str.extract_all(EMOJI).alias("emojis"),
+        pl.col("metric_text").str.extract_all(EMOJI).alias("emojis"),
     )
 
 
@@ -128,7 +134,7 @@ def _member_stats(
     types = Counter(rows["message_type"])
     words = rows["word_count"].sum()
     # Use the same units as the member card. Pure links have no caption.
-    captions = rows.filter((pl.col("message_type") == "link") & (pl.col("word_count") > 0)).height
+    captions = rows.filter((pl.col("message_type") != "text") & (pl.col("word_count") > 0)).height
     return UserStats(
         name=name,
         total_messages=rows.height,
@@ -140,6 +146,7 @@ def _member_stats(
         longest_streak_days=streak,
         most_active_hour=hours.index(max(hours)) if rows.height else 12,
         message_types=dict(types),
+        link_count=rows["link_count"].sum(),
         activity_category=category,
         daily_activity=pl.Series(
             "len", [daily[d] for d in (active_dates if dates is None else dates)], dtype=pl.UInt32
@@ -284,6 +291,8 @@ def analyze_chat(df: pl.DataFrame) -> ChatAnalytics:
         busiest_day=(str(busiest["date"]), busiest["count"]),
         quietest_day=(str(quietest["date"]), quietest["count"]),
         longest_conversation=_longest_conversation(df),
+        total_attachments=rows["attachment_type"].count(),
+        total_links=rows["link_count"].sum(),
         total_stickers=types["sticker"],
         word_frequencies=extract_word_frequencies(df),
     )
@@ -610,7 +619,7 @@ def calculate_badges(user_stats: list[UserStats]) -> dict[str, list[dict]]:
         "link_sharer",
         user_stats,
         badges_by_user,
-        lambda u: u.message_types.get("link", 0),
+        lambda u: u.link_count,
         lambda u, v: f"{int(v):,} links shared",
         min_value=0,
     )

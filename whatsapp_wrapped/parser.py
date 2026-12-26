@@ -13,6 +13,8 @@ from zipfile import ZipFile
 
 import polars as pl
 
+from .content import with_content_fields
+
 
 @dataclass
 class ChatMetadata:
@@ -323,52 +325,6 @@ def _notice_expr() -> pl.Expr:
     return (encryption | (marked & clean.str.contains(_NOTICE))).fill_null(False)
 
 
-MEDIA_KEYWORDS = {
-    "video": "video",
-    "vídeo": "video",
-    "image": "image",
-    "imagen": "image",
-    "foto": "image",
-    "photo": "image",
-    "audio": "audio",
-    "sticker": "sticker",
-    "gif": "gif",
-    "document": "document",
-    "documento": "document",
-    "contact": "contact",  # handles "contact card ..."
-    "media": "image",  # generic <Media omitted>
-    "multimedia": "image",  # Spanish Android: <Multimedia omitido>
-    "location": "location",
-    "ubicación": "location",
-}
-
-
-def message_type_expr() -> pl.Expr:
-    """Classify short localized placeholders using the same rules for all entry points."""
-    message = pl.col("message").str.strip_chars("\u200e\u200f").str.strip_chars().str.to_lowercase()
-    # Only infer unfamiliar translations when the export marks a placeholder.
-    # Ordinary short messages such as "video games" are still authored text.
-    marked = pl.col("message").str.contains(r"^[\u200e\u200f<]")
-    omitted = message.str.contains(
-        r"\s(?:omitted|omitid[oa]|weggelassen|absent|missing|omis|omise|omesso|omessa|weggelaten)>?$"
-    )
-    keyword = message.str.extract(r"^<?(\p{L}+)(?:\s+\S+){1,2}>?$", 1)
-    return (
-        pl.when(message.str.contains(r"^(location|ubicación):"))
-        .then(pl.lit("location"))
-        .when(message.str.contains(r"https?://"))
-        .then(pl.lit("link"))
-        .when(marked | omitted)
-        .then(keyword.replace_strict(MEDIA_KEYWORDS, default="text"))
-        .otherwise(pl.lit("text"))
-        .alias("message_type")
-    )
-
-
-def _classify_message_type(message: str) -> str:
-    return pl.DataFrame({"message":[message]}).select(message_type_expr()).item()
-
-
 def parse_chat(raw_text: str) -> pl.DataFrame:
     """
     Parse raw WhatsApp chat text into a structured DataFrame.
@@ -479,18 +435,21 @@ def parse_chat(raw_text: str) -> pl.DataFrame:
         .otherwise(pl.col("name"))
         .alias("name")
     )
-    return df.with_columns(
-        message_type_expr(),
+    return with_content_fields(df).with_columns(
         (pl.col("is_system") | _notice_expr()).alias("is_system"),
     ).sort("timestamp", maintain_order=True)
+
+
+def _empty_record(df: pl.DataFrame) -> pl.Expr:
+    return pl.col("is_empty") if "is_empty" in df.columns else pl.col("message").str.strip_chars().eq("")
 
 
 def filter_system_messages(df: pl.DataFrame) -> pl.DataFrame:
     """Remove export events before computing membership or activity thresholds."""
     if "is_system" in df.columns:
-        return df.filter(~pl.col("is_system"))
+        return df.filter(~pl.col("is_system") & ~_empty_record(df))
     # External frames may predate the parser's explicit event flag.
-    return df.filter((pl.col("name") != "System") & ~_notice_expr())
+    return df.filter((pl.col("name") != "System") & ~_notice_expr() & ~_empty_record(df))
 
 
 def filter_bot_users(df: pl.DataFrame) -> pl.DataFrame:
