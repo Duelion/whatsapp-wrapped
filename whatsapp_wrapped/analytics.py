@@ -373,7 +373,7 @@ def extract_word_frequencies(df: pl.DataFrame, min_word_length: int = 3) -> pl.D
 
     # Unicode-aware regex for letters only (no digits, no punctuation)
     token_re = re.compile(r"[^\W\d_]+", re.UNICODE)
-    
+
     # Regex to remove mentions (@usuario, @numero, etc.)
     mention_re = re.compile(r"@[\w\d]+", re.UNICODE)
 

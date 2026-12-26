@@ -4,7 +4,12 @@ WhatsApp Wrapped - A visualization project for WhatsApp group chats
 Generate beautiful terminal-aesthetic reports from WhatsApp chat exports.
 """
 
-__version__ = "1.0.0"
+from importlib.metadata import PackageNotFoundError, version
+
+try:
+    __version__ = version("whatsapp-wrapped")
+except PackageNotFoundError:
+    __version__ = "uninstalled"
 
 from .analytics import ChatAnalytics, UserStats, analyze_chat
 from .charts import ChartCollection

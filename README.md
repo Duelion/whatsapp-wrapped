@@ -32,8 +32,8 @@
 |:---:|:---:|:---:|
 | 📈 **Rich Analytics** | 🎨 **Interactive Charts** | 👥 **User Insights** |
 | Message counts, patterns & emoji stats | Beautiful Plotly visualizations | Top contributors & activity sparklines |
-| 📅 **Calendar Heatmaps** | 📄 **Multiple Formats** | 🔒 **100% Private** |
-| Year-at-a-glance activity view | HTML (Desktop), Static HTML (Mobile) | All processing stays on your device |
+| 📅 **Calendar Heatmaps** | 📄 **Multiple Formats** | 🔒 **Local CLI** |
+| Year-at-a-glance activity view | HTML (Desktop), Static HTML (Mobile) | Chat analysis runs on your device |
 
 ---
 
@@ -44,7 +44,7 @@
 Zero installation required — just upload your chat and get your report!
 
 <p align="center">
-  <a href="https://colab.research.google.com/github/Duelion/whatsapp-wrapped/blob/main/whatsapp_wrapped.ipynb">
+  <a href="https://colab.research.google.com/github/Duelion/whatsapp-wrapped/blob/dev/whatsapp_wrapped.ipynb">
     <img src="https://img.shields.io/badge/Open_in-Google_Colab-F9AB00?style=for-the-badge&logo=googlecolab&logoColor=white" alt="Open In Colab">
   </a>
 </p>
@@ -98,10 +98,15 @@ The `--static` flag will then generate a pre-rendered HTML file perfect for mobi
 
 ## 🔒 Privacy First
 
-Your conversations never leave your device. WhatsApp Wrapped:
-- ✅ Runs entirely offline (after install)
-- ✅ Never uploads or shares your data
-- ✅ Generates reports locally
+The local CLI reads your export on your device. Google Colab uploads it to a Google-hosted runtime. Download your reports before disconnecting and deleting the runtime. Avoid saving notebook copies with private output.
+
+Generated reports contain personal information and can load remote fonts and chart scripts. Only share them with intended recipients.
+
+## Development
+
+This branch's Colab link and setup cell both target `dev`. Check the revision printed by Step 1. Before releasing to main, change both references to `main`. Restart the runtime when switching revisions.
+
+Use `uv run --locked pytest` and `uv run --locked ruff check whatsapp_wrapped tests`. The project selects Python 3.12 for the locked dependencies. Tests generate a synthetic export and never require private chats.
 
 ---
 

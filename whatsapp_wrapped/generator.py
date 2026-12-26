@@ -1,7 +1,7 @@
 """
 WhatsApp Wrapped Report Generator
 
-Main entry point for generating HTML and PDF reports from WhatsApp chat exports.
+Main entry point for generating interactive and static HTML reports from WhatsApp chat exports.
 """
 
 import argparse
@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
+import polars as pl
 from jinja2 import Environment, FileSystemLoader
 
 from .analytics import ChatAnalytics, analyze_chat, calculate_badges, format_hour, get_hour_emoji
@@ -21,7 +22,7 @@ from .charts import (
     create_user_hourly_sparkline,
     create_user_sparkline,
 )
-from .parser import ChatMetadata, parse_whatsapp_export
+from .parser import ChatMetadata, get_chat_metadata, parse_whatsapp_export
 
 
 @dataclass
@@ -48,6 +49,7 @@ def _render_report_template(
     fixed_layout: bool = False,
     quiet: bool = False,
     report_title: str | None = None,
+    date_format: str = "%B %d, %Y at %I:%M %p",
 ) -> str:
     """
     Render the report HTML template with the given data.
@@ -80,7 +82,7 @@ def _render_report_template(
         user_sparklines=report_data.user_sparklines,
         user_hourly_sparklines=report_data.user_hourly_sparklines,
         user_badges=report_data.user_badges,
-        generation_date=datetime.now().strftime("%B %d, %Y at %I:%M %p"),
+        generation_date=datetime.now().strftime(date_format),
         fixed_layout=fixed_layout,
         formatted_hour=report_data.formatted_hour,
         hour_emoji=report_data.hour_emoji,
@@ -115,6 +117,14 @@ def _generate_report_data(
 
     if not quiet:
         print(f"[+] Parsed {len(df)} messages from {metadata.total_members} members")
+
+    return build_report_data(df, metadata, quiet=quiet)
+
+
+def build_report_data(df: pl.DataFrame, metadata: ChatMetadata, *, quiet: bool = False) -> ReportData:
+    """Prepare charts and statistics for an already filtered chat."""
+    if df.is_empty():
+        raise ValueError("No messages match the selected year, members or minimum message count.")
 
     # Run analytics
     if not quiet:
@@ -191,25 +201,54 @@ def generate_html_report(
     # Generate all report data
     report_data = _generate_report_data(chat_file, year_filter, min_messages, quiet)
 
-    # Render template
-    html_content = _render_report_template(
-        report_data, fixed_layout=False, quiet=quiet, report_title=report_name
-    )
-
     # Determine output path
     if output_path is None:
-        stem = report_name.replace(" ", "_") if report_name else chat_file.stem.replace(" ", "_")
+        stem = _report_stem(chat_file, report_name)
         output_path = Path.cwd() / f"{stem}_report.html"
     else:
         output_path = Path(output_path)
         output_path.parent.mkdir(parents=True, exist_ok=True)
 
-    # Write HTML file
-    output_path.write_text(html_content, encoding="utf-8")
-    if not quiet:
-        print(f"[+] HTML report saved: {output_path}")
+    return _write_report(report_data, output_path, report_name, False, quiet)
 
-    return output_path
+
+def _report_stem(chat_file: Path, report_name: str | None) -> str:
+    return safe_filename(report_name or chat_file.stem).replace(" ", "_")
+
+
+def safe_filename(name: str) -> str:
+    """Keep a display title from changing the requested output directory."""
+    return re.sub(r'[<>:"/\\|?*\x00-\x1f]', "", name).strip(" .") or "report"
+
+
+def _write_report(
+    data: ReportData,
+    path: Path,
+    title: str | None,
+    fixed_layout: bool,
+    quiet: bool,
+    date_format: str = "%B %d, %Y at %I:%M %p",
+) -> Path:
+    html = _render_report_template(
+        data, fixed_layout=fixed_layout, quiet=quiet, report_title=title, date_format=date_format
+    )
+    path.write_text(html, encoding="utf-8")
+    if not quiet:
+        print(f"[+] HTML report saved: {path}")
+    return path
+
+
+def write_notebook_report(
+    messages: pl.DataFrame, filename: str, year: int, members: list[str], title: str, path: Path
+) -> ChatMetadata:
+    """Use the notebook's existing layout and date format with the shared renderer."""
+    selected = messages.filter(
+        (pl.col("timestamp").dt.year() == year) & pl.col("name").is_in(members)
+    )
+    metadata = get_chat_metadata(selected, filename)
+    data = build_report_data(selected, metadata)
+    _write_report(data, path, title, True, False, date_format="%Y-%m-%d %H:%M")
+    return metadata
 
 
 def generate_static_html(
@@ -236,10 +275,8 @@ def generate_static_html(
     async def _generate_static() -> Path:
         try:
             from playwright.async_api import async_playwright
-        except ImportError:
-            print("[!] Playwright not installed. Install with: uv pip install playwright")
-            print("[!] Then run: uv run playwright install webkit")
-            raise
+        except ImportError as exc:
+            raise ImportError("Install the static extra and Playwright WebKit first.") from exc
 
         html_path_resolved = Path(html_path).resolve()
 
@@ -410,19 +447,12 @@ def generate_full_report(
         output_dir = Path(output_dir)
         output_dir.mkdir(parents=True, exist_ok=True)
 
-    stem = report_name.replace(" ", "_") if report_name else chat_file.stem.replace(" ", "_")
+    stem = _report_stem(chat_file, report_name)
     html_path = output_dir / f"{stem}_report.html"
     static_path = output_dir / f"{stem}_report_static.html" if generate_static else None
 
-    # Render HTML template
-    html_content = _render_report_template(
-        report_data, fixed_layout=fixed_layout, quiet=quiet, report_title=report_name
-    )
-
-    # Write HTML file
-    html_path.write_text(html_content, encoding="utf-8")
-    if not quiet:
-        print(f"[+] HTML report saved: {html_path}")
+    _write_report(report_data, html_path, report_name, fixed_layout, quiet)
+    del report_data
 
     # Generate static HTML if requested
     if generate_static and static_path:
@@ -517,6 +547,9 @@ Examples:
     )
 
     args = parser.parse_args()
+
+    if args.min_messages < 1:
+        parser.error("--min-messages must be at least 1")
 
     # Check if chat file exists
     chat_file = Path(args.chat_file)

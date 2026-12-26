@@ -383,7 +383,7 @@ def parse_chat(raw_text: str) -> pl.DataFrame:
         current_message = None
         cached_format = [None]  # Mutable cache for date format
 
-        for line_idx, line in enumerate(lines):
+        for line in lines:
             # Strip Unicode direction marks (LRM/RLM) that can appear at line start
             line = line.lstrip("\u200e\u200f")
 
