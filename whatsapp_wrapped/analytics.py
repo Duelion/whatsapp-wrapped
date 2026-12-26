@@ -5,14 +5,18 @@ Provides comprehensive analysis functions for WhatsApp chat data.
 Generates statistics, patterns, and insights for the report.
 """
 
-import contextlib
 import math
-import re
+from collections import Counter
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date
+from itertools import pairwise
 
 import polars as pl
-from stop_words import get_stop_words
+
+from .text import EMOJI, word_count
+from .text import extract_emojis as extract_emojis
+from .text import extract_word_frequencies as extract_word_frequencies
+from .text import get_word_count as get_word_count
 
 
 @dataclass
@@ -22,7 +26,7 @@ class UserStats:
     name: str
     total_messages: int
     total_words: int
-    avg_message_length: float
+    avg_message_length: float  # Words per text message or link caption
     top_emojis: list[tuple[str, int]]  # List of (emoji, count) tuples
     emoji_count: int
     longest_silence_days: int
@@ -71,698 +75,168 @@ class ChatAnalytics:
     # Special stats
     busiest_day: tuple[str, int]  # (date_str, count)
     quietest_day: tuple[str, int]
-    longest_conversation: dict  # day with most back-and-forth
+    longest_conversation: dict  # Highest daily message count × participant count
     total_stickers: int  # total stickers sent
 
     # Word cloud data
     word_frequencies: pl.DataFrame  # Word frequencies for word cloud (columns: word, count)
 
 
-def extract_emojis(text: str) -> list[str]:
-    """Extract all emojis from a text string using Unicode regex patterns."""
-    if text is None:
-        return []
-
-    # Comprehensive emoji regex pattern covering:
-    # - Emoticons, symbols, pictographs, transport, maps, flags
-    # - Skin tone modifiers, ZWJ sequences, variation selectors
-    emoji_pattern = re.compile(
-        "["
-        "\U0001f600-\U0001f64f"  # Emoticons
-        "\U0001f300-\U0001f5ff"  # Misc Symbols and Pictographs
-        "\U0001f680-\U0001f6ff"  # Transport and Map
-        "\U0001f700-\U0001f77f"  # Alchemical Symbols
-        "\U0001f780-\U0001f7ff"  # Geometric Shapes Extended
-        "\U0001f800-\U0001f8ff"  # Supplemental Arrows-C
-        "\U0001f900-\U0001f9ff"  # Supplemental Symbols and Pictographs
-        "\U0001fa00-\U0001fa6f"  # Chess Symbols
-        "\U0001fa70-\U0001faff"  # Symbols and Pictographs Extended-A
-        "\U00002702-\U000027b0"  # Dingbats
-        "\U000024c2-\U0001f251"  # Enclosed characters
-        "\U0001f1e0-\U0001f1ff"  # Flags (iOS)
-        "\U00002600-\U000026ff"  # Misc symbols (sun, moon, etc)
-        "\U00002700-\U000027bf"  # Dingbats
-        "\U0000fe00-\U0000fe0f"  # Variation Selectors
-        "\U0001f000-\U0001f02f"  # Mahjong Tiles
-        "\U0001f0a0-\U0001f0ff"  # Playing Cards
-        "]+",
-        flags=re.UNICODE,
+def _prepare(df: pl.DataFrame) -> pl.DataFrame:
+    return df.select(
+        "name",
+        "message_type",
+        pl.col("timestamp").dt.date().alias("date"),
+        pl.col("timestamp").dt.hour().alias("hour"),
+        word_count(),
+        pl.col("message").fill_null("").str.extract_all(EMOJI).alias("emojis"),
     )
 
-    # Find all emoji matches
-    matches = emoji_pattern.findall(str(text))
 
-    # Split compound emojis (like flags or ZWJ sequences) into individual base emojis
-    # But keep them together if they form a single visual emoji
-    result = []
-    for match in matches:
-        # Each match could be a sequence of emojis, split them
-        # But be careful with ZWJ sequences and skin tones
-        i = 0
-        while i < len(match):
-            char = match[i]
-            emoji = char
-            # Check for variation selectors or skin tone modifiers following
-            while i + 1 < len(match):
-                next_char = match[i + 1]
-                # Variation selectors (FE0E, FE0F) and skin tone modifiers
-                if "\ufe00" <= next_char <= "\ufe0f" or "\U0001f3fb" <= next_char <= "\U0001f3ff":
-                    emoji += next_char
-                    i += 1
-                # Zero Width Joiner sequences
-                elif next_char == "\u200d":
-                    # Include ZWJ and the next character(s)
-                    emoji += next_char
-                    i += 1
-                    if i + 1 < len(match):
-                        emoji += match[i + 1]
-                        i += 1
-                else:
-                    break
-            result.append(emoji)
-            i += 1
-
-    return result
+def _activity(dates: list[date]) -> tuple[int, int]:
+    """Longest run of active dates and longest gap of complete inactive dates."""
+    best = current = int(bool(dates))
+    silence = 0
+    for before, after in pairwise(dates):
+        gap = (after - before).days
+        current = current + 1 if gap == 1 else 1
+        best = max(best, current)
+        silence = max(silence, gap - 1)
+    return best, silence
 
 
-def extract_word_frequencies(df: pl.DataFrame, min_word_length: int = 3) -> pl.DataFrame:
-    """
-    Extract word frequencies from all messages for word cloud generation.
+def _rank(counts: Counter, limit: int) -> list[tuple[str, int]]:
+    return sorted(counts.items(), key=lambda item: (-item[1], item[0]))[:limit]
 
-    Uses multilingual stopwords and filters out common platform junk.
 
-    Args:
-        df: DataFrame with 'message' column
-        min_word_length: Minimum word length to include (default: 3)
+def _member_stats(
+    rows: pl.DataFrame, name: str, dates: list[date] | None, emojis: Counter
+) -> UserStats:
+    daily = Counter(rows["date"])
+    active_dates = sorted(daily)
+    streak, silence = _activity(active_dates)
+    hourly = Counter(rows["hour"])
+    hours = [hourly[h] for h in range(24)]
+    night, morning, afternoon, evening = (sum(hours[i : i + 6]) for i in range(0, 24, 6))
+    if night + evening > morning + afternoon:
+        category = "night_owl"
+    elif morning > evening:
+        category = "early_bird"
+    else:
+        category = "balanced"
 
-    Returns:
-        pl.DataFrame with columns 'word' and 'count', sorted by count descending
-    """
-    # Build combined stopwords from multiple languages
-    languages = [
-        "english",
-        "spanish",
-        "portuguese",
-        "french",
-        "german",
-        "italian",
-        "dutch",
-        "russian",
-        "turkish",
-        "arabic",
-    ]
-
-    stopwords = set()
-    for lang in languages:
-        # Skip if language not available
-        with contextlib.suppress(Exception):
-            stopwords.update(get_stop_words(lang))
-
-    # Add common platform junk and WhatsApp-specific terms
-    stopwords.update(
-        {
-            "rt",
-            "https",
-            "http",
-            "amp",
-            "www",
-            "com",
-            "omitted",
-            "omitido",  # Spanish "omitted"
-            "media",
-            "multimedia",
-            "image",
-            "video",
-            "audio",
-            "sticker",
-            "deleted",
-            "message",
-            "attached",
-            "gif",
-            "document",
-            "edited",
-            # "message" in multiple languages (singular/plural)
-            "messages",  # English plural
-            "mensaje",
-            "mensajes",  # Spanish
-            "mensagem",
-            "mensagens",  # Portuguese
-            "nachricht",
-            "nachrichten",  # German
-            "messaggio",
-            "messaggi",  # Italian
-            "bericht",
-            "berichten",  # Dutch
-            "сообщение",
-            "сообщения",  # Russian
-            "mesaj",
-            "mesajlar",  # Turkish
-            "رسالة",
-            "رسائل",  # Arabic
-            # "deleted" in multiple languages (singular/plural, masculine/feminine)
-            "eliminado",
-            "eliminados",
-            "eliminada",
-            "eliminadas",  # Spanish
-            "borrado",
-            "borrados",
-            "borrada",
-            "borradas",  # Spanish (alternative)
-            "excluído",
-            "excluídos",
-            "excluída",
-            "excluídas",  # Portuguese
-            "deletado",
-            "deletados",
-            "apagado",
-            "apagados",  # Portuguese (alternative)
-            "supprimé",
-            "supprimés",
-            "supprimée",
-            "supprimées",  # French
-            "effacé",
-            "effacés",
-            "effacée",
-            "effacées",  # French (alternative)
-            "gelöscht",
-            "gelöschte",  # German
-            "eliminato",
-            "eliminati",
-            "eliminata",
-            "eliminate",  # Italian
-            "cancellato",
-            "cancellati",
-            "cancellata",
-            "cancellate",  # Italian (alternative)
-            "verwijderd",
-            "verwijderde",  # Dutch
-            "удалено",
-            "удалён",
-            "удалена",
-            "удалены",  # Russian
-            "silindi",
-            "silinmiş",  # Turkish
-            "محذوف",
-            "محذوفة",  # Arabic
-        }
+    types = Counter(rows["message_type"])
+    words = rows["word_count"].sum()
+    # Use the same units as the member card. Pure links have no caption.
+    captions = rows.filter((pl.col("message_type") == "link") & (pl.col("word_count") > 0)).height
+    return UserStats(
+        name=name,
+        total_messages=rows.height,
+        total_words=words,
+        avg_message_length=round(words / max(types["text"] + captions, 1), 1),
+        top_emojis=_rank(emojis, 7),
+        emoji_count=emojis.total(),
+        longest_silence_days=silence,
+        longest_streak_days=streak,
+        most_active_hour=hours.index(max(hours)) if rows.height else 12,
+        message_types=dict(types),
+        activity_category=category,
+        daily_activity=pl.Series(
+            "len", [daily[d] for d in (active_dates if dates is None else dates)], dtype=pl.UInt32
+        ),
+        hourly_activity=pl.Series("len", hours, dtype=pl.UInt32),
     )
-
-    # Add laughing expressions in multiple languages
-    # These often dominate word clouds and aren't meaningful content
-    laughing_bases = set()
-
-    # Generate all repeat combinations for common laugh syllables
-    # This catches ja, jaja, jajaja... and jaj, jajaj, jajajaj... etc.
-    laugh_syllables = [
-        # Spanish/Portuguese
-        "ja",
-        "je",
-        "ji",
-        "jo",
-        "jaj",
-        "jej",
-        "jij",
-        "aja",
-        "aje",
-        "aji",
-        # English
-        "ha",
-        "he",
-        "hi",
-        "ho",
-        "hah",
-        "heh",
-        "hih",
-        "aha",
-        "ahe",
-        "ahi",
-        # Russian (transliterated)
-        "xa",
-        "xe",
-        "xi",
-        "xax",
-        "xex",
-        "axa",
-        # German
-        "hö",
-        "höh",
-        # Portuguese (Brazil)
-        "rs",
-        # Indonesian
-        "wk",
-        # Turkish
-        "sj",
-        "sjs",
-        # Generic
-        "ah",
-        "eh",
-        "ih",
-        "oh",
-        "uh",
-    ]
-
-    for base in laugh_syllables:
-        for repeat in range(1, 8):
-            laughing_bases.add(base * repeat)
-
-    # Single character repeats (k for Brazilian, h for Arabic, etc.)
-    for char in ["k", "h", "j", "w", "x", "5"]:
-        for i in range(2, 12):
-            laughing_bases.add(char * i)
-
-    # Korean (can't repeat easily, add manually)
-    laughing_bases.update(["ㅋ" * i for i in range(2, 10)])
-    laughing_bases.update(["ㅎ" * i for i in range(2, 10)])
-
-    # Common standalone expressions
-    laughing_bases.update(
-        [
-            # English internet slang
-            "lol",
-            "lmao",
-            "lmfao",
-            "rofl",
-            "roflmao",
-            "lolol",
-            "lololol",
-            "xd",
-            "xdd",
-            "xddd",
-            "xdddd",
-            # French
-            "mdr",
-            "ptdr",
-            "xptdr",
-            "mdrr",
-            "mdrrr",
-            # Keyboard mashing
-            "asd",
-            "asdf",
-            "asdasd",
-            "asdas",
-            "asdfgh",
-            # Thai (5 = "ha" sound)
-            "555",
-            "5555",
-            "55555",
-            "555555",
-        ]
-    )
-
-    stopwords.update(laughing_bases)
-
-    # Unicode-aware regex for letters only (no digits, no punctuation)
-    token_re = re.compile(r"[^\W\d_]+", re.UNICODE)
-
-    # Regex to remove mentions (@usuario, @numero, etc.)
-    mention_re = re.compile(r"@[\w\d]+", re.UNICODE)
-
-    # Collect all words from text messages only
-    all_words = []
-    text_messages = df.filter(pl.col("message_type") == "text")["message"].to_list()
-
-    for msg in text_messages:
-        if msg is None:
-            continue
-        # Remove mentions from the message before tokenizing
-        msg_clean = mention_re.sub("", str(msg))
-        # Tokenize and filter
-        tokens = token_re.findall(msg_clean.lower())
-        filtered = [t for t in tokens if len(t) >= min_word_length and t not in stopwords]
-        all_words.extend(filtered)
-
-    # Create frequency DataFrame using polars
-    if not all_words:
-        # Return empty DataFrame with correct schema
-        return pl.DataFrame({"word": [], "count": []}, schema={"word": pl.Utf8, "count": pl.UInt32})
-
-    # Create series and get value counts - returns a DataFrame with "word" and "count" columns
-    word_series = pl.Series("word", all_words)
-    word_freq_df = word_series.value_counts(sort=True)
-    return word_freq_df
-
-
-# Regex pattern for media placeholder messages (language-agnostic)
-# Matches short messages (2-3 words) starting with a media keyword
-MEDIA_PLACEHOLDER_PATTERN = r"^[\u200e\u200f]*<?(image|imagen|foto|photo|media|multimedia|video|vídeo|audio|sticker|gif|document|documento|contact|location|ubicación)(\s+\S+){1,2}>?$"
-
-
-def get_word_count(text: str) -> int:
-    """Count words in a message, excluding media placeholders."""
-    if text is None:
-        return 0
-    # Remove URLs
-    text = re.sub(r"https?://\S+", "", str(text))
-    # Remove media omitted placeholders (language-agnostic: matches any 2-3 word message starting with media keyword)
-    if re.match(MEDIA_PLACEHOLDER_PATTERN, text.strip().lower()):
-        return 0
-    words = text.split()
-    return len(words)
 
 
 def calculate_user_stats(
     df: pl.DataFrame, user_name: str, date_range: list[date] | None = None
 ) -> UserStats:
-    """Calculate comprehensive statistics for a single user."""
-    user_df = df.filter(pl.col("name") == user_name)
-
-    # Basic counts
-    total_messages = len(user_df)
-
-    # Word count (reuse pre-calculated if available)
-    if "word_count" not in user_df.columns:
-        # Filter to text messages only (excludes media placeholders already classified)
-        # and remove URLs before counting words
-        user_df = user_df.with_columns(
-            pl.when(pl.col("message_type") == "text")
-            .then(
-                pl.col("message")
-                .str.replace_all(r"https?://\S+", "")  # Remove URLs
-                .str.split(" ")
-                .list.len()
-            )
-            .otherwise(pl.lit(0))
-            .fill_null(0)
-            .alias("word_count")
-        )
-    total_words = user_df["word_count"].fill_null(0).sum()
-
-    # Average message length (characters)
-    text_messages = user_df.filter(pl.col("message_type") == "text")
-    avg_message_length = text_messages["message"].str.len_chars().mean() if len(text_messages) > 0 else 0
-
-    # Emoji analysis (reuse pre-extracted emojis if available)
-    if "emojis" in user_df.columns:
-        all_emojis = [emoji for emoji_list in user_df["emojis"].to_list() for emoji in emoji_list]
-    else:
-        all_emojis = []
-        for msg in user_df["message"].to_list():
-            all_emojis.extend(extract_emojis(str(msg) if msg is not None else ""))
-
-    emoji_count = len(all_emojis)
-    if all_emojis:
-        emoji_series = pl.Series("emoji", all_emojis)
-        emoji_freq = emoji_series.value_counts(sort=True)
-        top_emojis = list(zip(emoji_freq["emoji"].head(7).to_list(), emoji_freq["count"].head(7).to_list(), strict=True))
-    else:
-        top_emojis = []
-
-    # Daily activity for sparkline - normalized to full date range
-    daily_counts = user_df.group_by(pl.col("timestamp").dt.date()).len().sort("timestamp")
-
-    # If date_range is provided, create full date range and join
-    if date_range is not None:
-        # Create scaffold of all dates
-        date_scaffold = pl.DataFrame({"date": date_range})
-        # Join with actual counts
-        daily_activity_df = date_scaffold.join(
-            daily_counts.rename({"timestamp": "date"}),
-            on="date",
-            how="left"
-        ).with_columns(
-            pl.col("len").fill_null(0)
-        )
-        daily_activity = daily_activity_df["len"]
-    else:
-        daily_activity = daily_counts["len"]
-
-    # Calculate longest silence (days between messages) using native Polars
-    unique_dates_df = user_df.select(pl.col("timestamp").dt.date().unique().alias("date")).sort("date")
-    if len(unique_dates_df) > 1:
-        date_diffs_df = unique_dates_df.with_columns(
-            (pl.col("date") - pl.col("date").shift(1)).alias("diff_days")
-        )
-        max_diff = date_diffs_df["diff_days"].drop_nulls().max()
-        longest_silence = max_diff.days if max_diff is not None else 0
-    else:
-        longest_silence = 0
-
-    # Calculate longest streak (consecutive days with messages) using native Polars
-    if len(unique_dates_df) > 1:
-        # Calculate day differences and mark streak breaks
-        streak_df = unique_dates_df.with_columns(
-            (pl.col("date") - pl.col("date").shift(1)).alias("diff")
-        ).with_columns(
-            # A new streak starts when diff is null (first row) or diff != 1 day
-            pl.when(pl.col("diff").is_null())
-            .then(pl.lit(1))
-            .when(pl.col("diff").dt.total_days() != 1)
-            .then(pl.lit(1))
-            .otherwise(pl.lit(0))
-            .alias("is_new_streak")
-        ).with_columns(
-            # Create streak groups using cumulative sum of streak breaks
-            pl.col("is_new_streak").cum_sum().alias("streak_group")
-        )
-        # Count dates in each streak group
-        streak_lengths = streak_df.group_by("streak_group").len()
-        longest_streak = int(streak_lengths["len"].max() or 1)
-    else:
-        longest_streak = 1 if len(unique_dates_df) == 1 else 0
-
-    # Most active hour
-    hour_counts = user_df.group_by(pl.col("timestamp").dt.hour()).len().sort("len", descending=True)
-    most_active_hour = hour_counts["timestamp"].head(1)[0] if len(hour_counts) > 0 else 12
-
-    # Hourly activity distribution (0-23)
-    hourly_counts = user_df.group_by(pl.col("timestamp").dt.hour()).len().sort("timestamp")
-    # Create full 0-23 range
-    hour_scaffold = pl.DataFrame({"hour": list(range(24))})
-    hourly_activity_df = hour_scaffold.join(
-        hourly_counts.rename({"timestamp": "hour"}),
-        on="hour",
-        how="left"
-    ).with_columns(
-        pl.col("len").fill_null(0)
+    """Compute the same metrics as analyze_chat for just one member."""
+    rows = _prepare(df.filter(pl.col("name") == user_name))
+    return _member_stats(
+        rows, user_name, date_range, Counter(rows["emojis"].explode().drop_nulls())
     )
-    hourly_activity = hourly_activity_df["len"]
 
-    # Message type breakdown
-    message_type_counts = user_df.group_by("message_type").len()
-    message_types = dict(zip(message_type_counts["message_type"].to_list(),
-                             message_type_counts["len"].to_list(), strict=True))
 
-    # Activity category based on hour distribution (using native Polars for performance)
-    hour_col = pl.col("timestamp").dt.hour()
-    night_hours = user_df.filter(hour_col.is_between(0, 5, closed="both")).height
-    morning_hours = user_df.filter(hour_col.is_between(6, 11, closed="both")).height
-    afternoon_hours = user_df.filter(hour_col.is_between(12, 17, closed="both")).height
-    evening_hours = user_df.filter(hour_col.is_between(18, 23, closed="both")).height
-
-    if night_hours + evening_hours > morning_hours + afternoon_hours:
-        activity_category = "night_owl"
-    elif morning_hours > evening_hours:
-        activity_category = "early_bird"
-    else:
-        activity_category = "balanced"
-
-    return UserStats(
-        name=user_name,
-        total_messages=total_messages,
-        total_words=int(total_words or 0),
-        avg_message_length=round(avg_message_length, 1) if avg_message_length is not None else 0.0,
-        top_emojis=top_emojis,
-        emoji_count=emoji_count,
-        longest_silence_days=longest_silence,
-        longest_streak_days=int(longest_streak),
-        most_active_hour=most_active_hour,
-        message_types=message_types,
-        activity_category=activity_category,
-        daily_activity=daily_activity,
-        hourly_activity=hourly_activity,
+def _time_counts(daily: pl.DataFrame) -> tuple[pl.DataFrame, pl.DataFrame]:
+    weekdays = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+    totals = [0] * 7
+    months = Counter()
+    for day, count in daily.iter_rows():
+        totals[day.weekday()] += count
+        months[day.strftime("%Y-%m")] += count
+    return (
+        pl.DataFrame({"weekday": weekdays, "count": totals}, schema_overrides={"count": pl.UInt32}),
+        pl.DataFrame(
+            {"month": list(months), "count": list(months.values())},
+            schema_overrides={"count": pl.UInt32},
+        ),
     )
 
 
 def analyze_chat(df: pl.DataFrame) -> ChatAnalytics:
-    """
-    Perform comprehensive analysis on a WhatsApp chat DataFrame.
-
-    Args:
-        df: Parsed chat DataFrame with columns: timestamp, name, message, message_type
-
-    Returns:
-        ChatAnalytics object with all computed statistics
-    """
-    # Overview stats
-    total_messages = len(df)
-    total_members = df["name"].n_unique()
-
-    date_range = df["timestamp"].max() - df["timestamp"].min()
-    num_days = max(date_range.days, 1)
-    messages_per_day = round(total_messages / num_days, 1)
-
-    # Calculate total words using native Polars expressions (faster than map_elements)
-    # Only count words in text messages (media placeholders are already classified)
-    df = df.with_columns(
-        pl.when(pl.col("message_type") == "text")
-        .then(
-            pl.col("message")
-            .str.replace_all(r"https?://\S+", "")  # Remove URLs
-            .str.split(" ")
-            .list.len()
-        )
-        .otherwise(pl.lit(0))
-        .fill_null(0)
-        .alias("word_count")
+    """Analyze a selection once. Include both calendar endpoints and zero-fill gaps."""
+    if df.is_empty():
+        raise ValueError("Cannot analyze a chat with no messages.")
+    rows = _prepare(df)
+    daily = (
+        rows.group_by("date")
+        .agg(pl.len().alias("count"), pl.col("name").n_unique().alias("participants"))
+        .sort("date")
     )
-    total_words = int(df["word_count"].sum() or 0)
+    messages_by_date = daily.select("date", "count")
+    days = pl.date_range(daily["date"][0], daily["date"][-1], eager=True).to_list()
+    messages_by_weekday, messages_by_month = _time_counts(messages_by_date)
 
-    # Extract emojis once for reuse in user stats and overall stats
-    # Note: Using map_elements here due to complex emoji handling (ZWJ sequences, skin tones, etc.)
-    # A simpler str.extract_all approach could be used if emoji complexity is not needed
-    df = df.with_columns(
-        pl.col("message").map_elements(lambda msg: extract_emojis(str(msg) if msg is not None else ""),
-                                       return_dtype=pl.List(pl.Utf8)).alias("emojis")
+    # Partition once instead of filtering the entire conversation for every name.
+    users = []
+    overall = Counter()
+    for group in rows.partition_by("name", maintain_order=False):
+        emojis = Counter(group["emojis"].explode().drop_nulls())
+        overall.update(emojis)
+        users.append(_member_stats(group, group["name"][0], days, emojis))
+    users.sort(key=lambda u: (-u.total_messages, u.name))
+
+    names = [u.name for u in users]
+    hourly_by_user = pl.DataFrame(
+        {"name": names, **{str(h): [u.hourly_activity[h] for u in users] for h in range(24)}}
     )
-
-    # Time-based aggregations - return as DataFrames with proper column names
-    hourly_counts = df.group_by(pl.col("timestamp").dt.hour()).len().sort("timestamp")
-    # Create full 0-23 range
-    hour_scaffold = pl.DataFrame({"hour": list(range(24))})
-    messages_by_hour = hour_scaffold.join(
-        hourly_counts.rename({"timestamp": "hour", "len": "count"}),
-        on="hour",
-        how="left"
-    ).with_columns(pl.col("count").fill_null(0))
-
-    # polars weekday() returns 1-7 where 1=Monday, 7=Sunday
-    weekday_counts = df.group_by(pl.col("timestamp").dt.weekday()).len().sort("timestamp")
-    # Create DataFrame with weekday numbers 1-7 and names
-    weekday_scaffold = pl.DataFrame({
-        "weekday_num": list(range(1, 8)),
-        "weekday": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
-    })
-    messages_by_weekday = weekday_scaffold.join(
-        weekday_counts.rename({"timestamp": "weekday_num", "len": "count"}),
-        on="weekday_num",
-        how="left"
-    ).with_columns(pl.col("count").fill_null(0)).select(["weekday", "count"])
-
-    messages_by_date = df.group_by(pl.col("timestamp").dt.date()).len().sort("timestamp").rename({"timestamp": "date", "len": "count"})
-
-    # Extract year-month as string for grouping
-    df_with_month = df.with_columns(
-        pl.col("timestamp").dt.strftime("%Y-%m").alias("month")
+    hourly_totals = [
+        sum(column) for column in zip(*(u.hourly_activity.to_list() for u in users), strict=True)
+    ]
+    messages_by_hour = pl.DataFrame(
+        {"hour": range(24), "count": hourly_totals}, schema_overrides={"count": pl.UInt32}
     )
-    messages_by_month = df_with_month.group_by("month").len().sort("month").rename({"len": "count"})
+    most_active_hour = messages_by_hour["count"].arg_max()
+    most_active_day = messages_by_weekday["weekday"][messages_by_weekday["count"].arg_max()]
 
-    # Most active day/hour
-    max_weekday_row = messages_by_weekday.sort("count", descending=True).head(1)
-    most_active_day = max_weekday_row["weekday"][0]
-    max_hour_row = messages_by_hour.sort("count", descending=True).head(1)
-    most_active_hour = max_hour_row["hour"][0]
-
-    # Create full date range for normalized sparklines
-    min_date = df["timestamp"].min().date()
-    max_date = df["timestamp"].max().date()
-    # Create list of dates from min to max
-    full_date_range = pl.date_range(min_date, max_date, interval="1d", eager=True).cast(pl.Date).to_list()
-
-    # User statistics with normalized date range
-    user_names = df["name"].unique().to_list()
-    user_stats = [calculate_user_stats(df, name, full_date_range) for name in user_names]
-    user_stats.sort(key=lambda x: x.total_messages, reverse=True)
-
-    top_messagers = [(u.name, u.total_messages) for u in user_stats]
-
-    # Hourly activity by user (for heatmap)
-    hourly_by_user_raw = df.group_by(["name", pl.col("timestamp").dt.hour()]).len()
-    # Pivot to get users as rows, hours as columns
-    # Note: Polars pivot creates column names from the hour values (0-23) as strings
-    hourly_by_user = hourly_by_user_raw.pivot(
-        index="name",
-        on="timestamp",
-        values="len"
-    ).fill_null(0)
-    # Ensure all 24 hours are present as columns (pivot may skip hours with no messages)
-    for hour in range(24):
-        hour_str = str(hour)  # Pivot creates string column names "0", "1", ..., "23"
-        if hour_str not in hourly_by_user.columns:
-            hourly_by_user = hourly_by_user.with_columns(pl.lit(0).alias(hour_str))
-    # Sort columns by hour
-    hour_cols = [str(h) for h in range(24)]
-    available_hour_cols = [c for c in hour_cols if c in hourly_by_user.columns]
-    hourly_by_user = hourly_by_user.select(["name"] + available_hour_cols)
-
-    # Message type stats
-    message_type_counts = df.group_by("message_type").len().sort("len", descending=True).rename({"len": "count"})
-
-    message_type_by_user_raw = df.group_by(["name", "message_type"]).len()
-    message_type_by_user = message_type_by_user_raw.pivot(
-        index="name",
-        on="message_type",
-        values="len"
-    ).fill_null(0)
-
-    # Emoji stats (reuse pre-extracted emojis)
-    if "emojis" in df.columns:
-        all_emojis = [emoji for emoji_list in df["emojis"].to_list() for emoji in emoji_list]
-    else:
-        all_emojis = []
-        for msg in df["message"].to_list():
-            all_emojis.extend(extract_emojis(str(msg) if msg is not None else ""))
-
-    if all_emojis:
-        emoji_series = pl.Series("emoji", all_emojis)
-        emoji_freq = emoji_series.value_counts(sort=True)
-        top_emojis_overall = list(zip(emoji_freq["emoji"].head(10).to_list(),
-                                      emoji_freq["count"].head(10).to_list(), strict=True))
-        emoji_diversity = len(emoji_freq)
-    else:
-        top_emojis_overall = []
-        emoji_diversity = 0
-
-    # Word frequencies for word cloud
-    word_frequencies = extract_word_frequencies(df)
-
-    # Special stats
-    busiest_date_row = messages_by_date.sort("count", descending=True).head(1)
-    busiest_date = busiest_date_row["date"][0]
-    busiest_day = (str(busiest_date), int(busiest_date_row["count"][0]))
-
-    # Filter out days with 0 messages for quietest day
-    active_days_df = messages_by_date.filter(pl.col("count") > 0)
-    if len(active_days_df) > 0:
-        quietest_date_row = active_days_df.sort("count").head(1)
-        quietest_date = quietest_date_row["date"][0]
-        quietest_day = (str(quietest_date), int(quietest_date_row["count"][0]))
-    else:
-        quietest_day = ("N/A", 0)
-
-    # Longest conversation: day with most unique participants and messages
-    daily_stats = df.group_by(pl.col("timestamp").dt.date()).agg([
-        pl.count("message").alias("messages"),
-        pl.col("name").n_unique().alias("participants")
-    ]).rename({"timestamp": "date"})
-    daily_stats = daily_stats.with_columns(
-        (pl.col("messages") * pl.col("participants")).alias("score")
+    types = Counter(rows["message_type"])
+    message_type_counts = pl.DataFrame(
+        _rank(types, len(types)),
+        schema={"message_type": pl.String, "count": pl.UInt32},
+        orient="row",
     )
-    best_day_row = daily_stats.sort("score", descending=True).head(1)
-    best_day_date = best_day_row["date"][0]
-
-    # Format date as human-readable
-    formatted_date = datetime.strptime(str(best_day_date), "%Y-%m-%d").strftime("%B %d, %Y")
-
-    longest_conversation = {
-        "date": formatted_date,
-        "messages": int(best_day_row["messages"][0]),
-        "participants": int(best_day_row["participants"][0]),
-    }
-
-    # Total stickers
-    sticker_row = message_type_counts.filter(pl.col("message_type") == "sticker")
-    total_stickers = int(sticker_row["count"][0]) if len(sticker_row) > 0 else 0
-
+    message_type_by_user = pl.DataFrame(
+        {
+            "name": names,
+            **{kind: [u.message_types.get(kind, 0) for u in users] for kind in sorted(types)},
+        }
+    )
+    busiest = daily.row(daily["count"].arg_max(), named=True)
+    quietest = daily.row(daily["count"].arg_min(), named=True)
+    # Retain the existing participation-weighted day metric. Ties go to the first date.
+    score = daily["count"].cast(pl.UInt64) * daily["participants"]
+    best = daily.row(score.arg_max(), named=True)
     return ChatAnalytics(
-        total_messages=total_messages,
-        total_members=total_members,
-        total_words=total_words,
-        total_days=num_days,
-        messages_per_day=messages_per_day,
+        total_messages=rows.height,
+        total_members=len(users),
+        total_words=rows["word_count"].sum(),
+        total_days=len(days),
+        messages_per_day=round(rows.height / len(days), 1),
         most_active_day=most_active_day,
         most_active_hour=most_active_hour,
-        user_stats=user_stats,
-        top_messagers=top_messagers,
+        user_stats=users,
+        top_messagers=[(u.name, u.total_messages) for u in users],
         messages_by_hour=messages_by_hour,
         messages_by_weekday=messages_by_weekday,
         messages_by_date=messages_by_date,
@@ -770,13 +244,17 @@ def analyze_chat(df: pl.DataFrame) -> ChatAnalytics:
         hourly_activity_by_user=hourly_by_user,
         message_type_counts=message_type_counts,
         message_type_by_user=message_type_by_user,
-        top_emojis_overall=top_emojis_overall,
-        emoji_diversity=emoji_diversity,
-        busiest_day=busiest_day,
-        quietest_day=quietest_day,
-        longest_conversation=longest_conversation,
-        total_stickers=total_stickers,
-        word_frequencies=word_frequencies,
+        top_emojis_overall=_rank(overall, 10),
+        emoji_diversity=len(overall),
+        busiest_day=(str(busiest["date"]), busiest["count"]),
+        quietest_day=(str(quietest["date"]), quietest["count"]),
+        longest_conversation={
+            "date": best["date"].strftime("%B %d, %Y"),
+            "messages": best["count"],
+            "participants": best["participants"],
+        },
+        total_stickers=types["sticker"],
+        word_frequencies=extract_word_frequencies(df),
     )
 
 
@@ -1112,7 +590,7 @@ def calculate_badges(user_stats: list[UserStats]) -> dict[str, list[dict]]:
         user_stats,
         badges_by_user,
         lambda u: u.avg_message_length,
-        lambda u, v: f"{int(v)} chars/message",
+        lambda u, v: f"{v:g} words/message",
         min_value=0,
     )
 
@@ -1122,7 +600,7 @@ def calculate_badges(user_stats: list[UserStats]) -> dict[str, list[dict]]:
         user_stats,
         badges_by_user,
         lambda u: u.avg_message_length,
-        lambda u, v: f"{int(v)} chars/message",
+        lambda u, v: f"{v:g} words/message",
         threshold=0,
     )
 

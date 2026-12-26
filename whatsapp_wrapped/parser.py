@@ -206,6 +206,13 @@ def _parse_timestamp(
 
     timestamp_str = timestamp_str.strip()
 
+    # Most lines in one export share an already normalized timestamp format.
+    if cached_format and cached_format[0] and timestamp_str[-1:].isdigit() and ":" in timestamp_str:
+        try:
+            return datetime.strptime(timestamp_str, cached_format[0])
+        except ValueError:
+            pass
+
     # Normalize AM/PM variations (e.g., "am" -> "AM", "11PM" -> "11 PM", "3:30 A.M." -> "3:30 AM")
     # Handle A.M./P.M. with periods first
     timestamp_str = re.sub(r"([APap])\.([Mm])\.", r"\1\2", timestamp_str)  # A.M./P.M. -> AM/PM
@@ -307,36 +314,22 @@ MEDIA_KEYWORDS = {
 }
 
 
+def message_type_expr() -> pl.Expr:
+    """Classify short localized placeholders using the same rules for all entry points."""
+    message = pl.col("message").str.strip_chars("\u200e\u200f").str.strip_chars().str.to_lowercase()
+    keyword = message.str.extract(r"^<?(\p{L}+)(?:\s+\S+){1,2}>?$", 1)
+    return (
+        pl.when(message.str.contains(r"^(location|ubicación):"))
+        .then(pl.lit("location"))
+        .when(message.str.contains(r"https?://"))
+        .then(pl.lit("link"))
+        .otherwise(keyword.replace_strict(MEDIA_KEYWORDS,default="text"))
+        .alias("message_type")
+    )
+
+
 def _classify_message_type(message: str) -> str:
-    """
-    Classify the type of a WhatsApp message.
-
-    Uses a language-agnostic approach: if a short message (2-3 words) starts with
-    a media keyword, it's treated as that media type regardless of language.
-
-    Returns one of: 'text', 'image', 'video', 'audio', 'sticker', 'gif', 'link', 'document', 'contact', 'location'
-    """
-    # Strip Unicode direction marks (LRM/RLM) that WhatsApp adds
-    clean_msg = message.strip("\u200e\u200f").strip()
-
-    # Handle angle bracket format: <Media omitted>
-    if clean_msg.startswith("<") and clean_msg.endswith(">"):
-        clean_msg = clean_msg[1:-1].strip()
-
-    # Check for links first (they can be longer)
-    if re.search(r"https?://", message):
-        return "link"
-
-    # Split into words and check if it's a short media placeholder
-    words = clean_msg.lower().split()
-
-    # Media placeholders are 1-3 words with a media keyword as first word
-    if 1 <= len(words) <= 3:
-        first_word = words[0]
-        if first_word in MEDIA_KEYWORDS:
-            return MEDIA_KEYWORDS[first_word]
-
-    return "text"
+    return pl.DataFrame({"message":[message]}).select(message_type_expr()).item()
 
 
 def parse_chat(raw_text: str) -> pl.DataFrame:
@@ -351,10 +344,7 @@ def parse_chat(raw_text: str) -> pl.DataFrame:
     """
     messages = []
 
-    # Split by newlines that start a new message (with timestamp)
-    # Handle both \r\n and \n line endings
-    raw_text = raw_text.replace("\r\n", "\n")
-    lines = raw_text.split("\n")
+    lines = raw_text.splitlines()
 
     # Detect date order (DD/MM vs MM/DD) to prioritize correct formats
     date_order = _detect_date_order(raw_text)
@@ -397,10 +387,6 @@ def parse_chat(raw_text: str) -> pl.DataFrame:
                 is_system = True
 
             if match:
-                # Save previous message if exists
-                if current_message:
-                    messages.append(current_message)
-
                 if is_system:
                     # System message: timestamp, message_text
                     timestamp_str, message = match.groups()
@@ -412,13 +398,16 @@ def parse_chat(raw_text: str) -> pl.DataFrame:
                 timestamp = _parse_timestamp(timestamp_str, date_formats_to_use, cached_format)
 
                 if timestamp:
+                    if current_message:
+                        messages.append(current_message)
                     current_message = {
+                        "is_system": is_system,
                         "timestamp": timestamp,
                         "name": name.strip(),
                         "message": message.strip(),
                     }
                 else:
-                    # If we can't parse the timestamp, treat as continuation
+                    # A malformed header continues the preceding message.
                     if current_message:
                         current_message["message"] += "\n" + line.strip()
             elif current_message:
@@ -441,101 +430,35 @@ def parse_chat(raw_text: str) -> pl.DataFrame:
     # Create DataFrame
     df = pl.DataFrame(messages)
 
-    # Store original names and use cleaned names for analytics
-    # Note: Assumes 'name_original' doesn't exist in the parsed messages
-    # (which is guaranteed by our message parsing logic)
-    df = df.with_columns([
-        pl.col("name").alias("name_original"),
-        pl.col("name").str.replace_all(r"[^\w\s]", "").str.strip_chars().alias("name")
-    ])
-
-    # Classify message types using language-agnostic heuristic:
-    # If a short message (2-3 words) starts with a media keyword, it's that media type.
-    # This works across all WhatsApp localizations without needing translation lists.
-    #
-    # Pattern structure: ^[\u200e\u200f]*<?(keyword)(\s+\S+){1,2}>?$
-    # - Optional unicode direction marks at start
-    # - Optional < bracket
-    # - Media keyword
-    # - 1-2 more words (so total 2-3 words)
-    # - Optional > bracket
-
-    # Normalize: strip unicode marks, lowercase for matching
-    msg_normalized = (
-        pl.col("message")
-        .str.strip_chars("\u200e\u200f")
-        .str.strip_chars()
-        .str.to_lowercase()
-    )
-
+    # Keep the established display names unless normalization would merge
+    # senders (e.g. "Alex!" and "Alex?") or erase an emoji-only name.
     df = df.with_columns(
-        # Image: image, imagen, foto, photo, media (generic), multimedia (Spanish Android)
-        pl.when(msg_normalized.str.contains(r"^<?(image|imagen|foto|photo|media|multimedia)(\s+\S+){1,2}>?$"))
-        .then(pl.lit("image"))
-        # Video: video, vídeo
-        .when(msg_normalized.str.contains(r"^<?(video|vídeo)(\s+\S+){1,2}>?$"))
-        .then(pl.lit("video"))
-        # Audio: audio
-        .when(msg_normalized.str.contains(r"^<?audio(\s+\S+){1,2}>?$"))
-        .then(pl.lit("audio"))
-        # Sticker
-        .when(msg_normalized.str.contains(r"^<?sticker(\s+\S+){1,2}>?$"))
-        .then(pl.lit("sticker"))
-        # GIF
-        .when(msg_normalized.str.contains(r"^<?gif(\s+\S+){1,2}>?$"))
-        .then(pl.lit("gif"))
-        # Document: document, documento
-        .when(msg_normalized.str.contains(r"^<?(document|documento)(\s+\S+){1,2}>?$"))
-        .then(pl.lit("document"))
-        # Contact: contact (handles "contact card omitted" - 3 words)
-        .when(msg_normalized.str.contains(r"^<?contact(\s+\S+){1,2}>?$"))
-        .then(pl.lit("contact"))
-        # Location: location, ubicación (these use colon format)
-        .when(msg_normalized.str.contains(r"^<?(location|ubicación):"))
-        .then(pl.lit("location"))
-        # Links (check original message for URLs)
-        .when(pl.col("message").str.contains(r"https?://"))
-        .then(pl.lit("link"))
-        .otherwise(pl.lit("text"))
-        .alias("message_type")
+        pl.col("name").alias("name_original"),
+        pl.col("name").str.replace_all(r"[^\w\s]", "").str.strip_chars().alias("name"),
     )
-
-    # Sort by timestamp
-    df = df.sort("timestamp")
-
-    return df
+    df = df.with_columns(
+        pl.when((pl.col("name") == "") | (pl.col("name_original").n_unique().over("name") > 1))
+        .then(pl.col("name_original"))
+        .otherwise(pl.col("name"))
+        .alias("name")
+    )
+    return df.with_columns(message_type_expr()).sort("timestamp", maintain_order=True)
 
 
 def filter_system_messages(df: pl.DataFrame) -> pl.DataFrame:
-    """
-    Remove system messages (group changes, etc.) from the DataFrame.
-
-    Args:
-        df: Parsed chat DataFrame
-
-    Returns:
-        DataFrame with system messages removed
-    """
-    system_patterns = [
-        r"añadió a",
-        r"added",
-        r"removed",
-        r"eliminó a",
-        r"left",
-        r"salió",
-        r"changed the subject",
-        r"cambió el asunto",
-        r"changed this group",
-        r"cambió el ícono",
-        r"created group",
-        r"creó el grupo",
-        r"Messages and calls are end-to-end encrypted",
-        r"Los mensajes y las llamadas están cifrados",
-    ]
-
-    pattern = "|".join(system_patterns)
-    # Filter out messages containing system patterns
-    return df.filter(~pl.col("message").str.contains(pattern, literal=False))
+    """Exclude authorless records and marked iOS notices, not ordinary conversation."""
+    authorless = pl.col("is_system") if "is_system" in df.columns else pl.col("name") == "System"
+    text = pl.col("message")
+    # iOS sometimes includes a sender on a group event. Require the export's
+    # direction mark as well as an event phrase to avoid matching prose.
+    marked_event = text.str.contains(r"^[\u200e\u200f]") & text.str.contains(
+        r"(?i)\b(added|removed|left|changed the subject|changed this group|created group|"
+        r"añadió a|eliminó a|salió|cambió el asunto|cambió el ícono|creó el grupo)\b"
+    )
+    encryption_notice = text.str.contains(
+        r"^[\u200e\u200f]*(Messages and calls are end-to-end encrypted|Los mensajes y las llamadas están cifrados)"
+    )
+    return df.filter(~(authorless | marked_event | encryption_notice))
 
 
 def filter_bot_users(df: pl.DataFrame) -> pl.DataFrame:

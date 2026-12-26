@@ -5,89 +5,17 @@ Main entry point for generating interactive and static HTML reports from WhatsAp
 """
 
 import argparse
-import asyncio
 import re
 import sys
-from dataclasses import dataclass
-from datetime import datetime
 from pathlib import Path
 
 import polars as pl
-from jinja2 import Environment, FileSystemLoader
 
-from .analytics import ChatAnalytics, analyze_chat, calculate_badges, format_hour, get_hour_emoji
-from .charts import (
-    ChartCollection,
-    chart_to_html,
-    create_user_hourly_sparkline,
-    create_user_sparkline,
-)
+from .analytics import analyze_chat
 from .parser import ChatMetadata, get_chat_metadata, parse_whatsapp_export
-
-
-@dataclass
-class ReportData:
-    """Container for all data needed to generate a report."""
-
-    metadata: ChatMetadata
-    analytics: ChatAnalytics
-    charts_html: dict[str, str]
-    user_sparklines: dict[str, str]
-    user_hourly_sparklines: dict[str, str]
-    user_badges: dict[str, list[dict]]
-    formatted_hour: str
-    hour_emoji: str
-
-
-def get_template_dir() -> Path:
-    """Get the path to the templates directory."""
-    return Path(__file__).parent / "templates"
-
-
-def _render_report_template(
-    report_data: ReportData,
-    fixed_layout: bool = False,
-    quiet: bool = False,
-    report_title: str | None = None,
-    date_format: str = "%B %d, %Y at %I:%M %p",
-) -> str:
-    """
-    Render the report HTML template with the given data.
-
-    Args:
-        report_data: ReportData containing all report information
-        fixed_layout: Whether to force desktop layout on all devices
-        quiet: Whether to suppress progress messages
-        report_title: Custom title for the report (optional, defaults to filename)
-
-    Returns:
-        Rendered HTML content as string
-    """
-    # Set up Jinja2 environment
-    template_dir = get_template_dir()
-    env = Environment(
-        loader=FileSystemLoader(template_dir),
-        autoescape=False,
-    )
-    template = env.get_template("report.html")
-
-    # Render template
-    if not quiet:
-        print("[*] Rendering HTML report...")
-
-    return template.render(
-        metadata=report_data.metadata,
-        analytics=report_data.analytics,
-        charts=report_data.charts_html,
-        user_sparklines=report_data.user_sparklines,
-        user_hourly_sparklines=report_data.user_hourly_sparklines,
-        user_badges=report_data.user_badges,
-        generation_date=datetime.now().strftime(date_format),
-        fixed_layout=fixed_layout,
-        formatted_hour=report_data.formatted_hour,
-        hour_emoji=report_data.hour_emoji,
-        report_title=report_title,
-    )
+from .report import ReportData, prepare_report, render_report
+from .report import get_template_dir as get_template_dir
+from .static import generate_static_html
 
 
 def _generate_report_data(
@@ -131,47 +59,7 @@ def build_report_data(df: pl.DataFrame, metadata: ChatMetadata, *, quiet: bool =
         print("[*] Running analytics...")
     analytics = analyze_chat(df)
 
-    # Generate charts
-    if not quiet:
-        print("[*] Generating charts...")
-    chart_collection = ChartCollection(analytics)
-    charts_html = chart_collection.to_html_dict(include_plotlyjs_first=True)
-
-    # Generate user sparklines
-    if not quiet:
-        print("[*] Generating user sparklines...")
-    user_sparklines = {}
-    user_hourly_sparklines = {}
-    for user_stat in analytics.user_stats:
-        sparkline_fig = create_user_sparkline(user_stat.daily_activity, user_stat.name)
-        user_sparklines[user_stat.name] = chart_to_html(sparkline_fig, include_plotlyjs=False)
-
-        hourly_sparkline_fig = create_user_hourly_sparkline(
-            user_stat.hourly_activity, user_stat.name
-        )
-        user_hourly_sparklines[user_stat.name] = chart_to_html(
-            hourly_sparkline_fig, include_plotlyjs=False
-        )
-
-    # Calculate user badges
-    if not quiet:
-        print("[*] Calculating achievement badges...")
-    user_badges = calculate_badges(analytics.user_stats)
-
-    # Format peak hour data
-    formatted_hour = format_hour(analytics.most_active_hour)
-    hour_emoji = get_hour_emoji(analytics.most_active_hour)
-
-    return ReportData(
-        metadata=metadata,
-        analytics=analytics,
-        charts_html=charts_html,
-        user_sparklines=user_sparklines,
-        user_hourly_sparklines=user_hourly_sparklines,
-        user_badges=user_badges,
-        formatted_hour=formatted_hour,
-        hour_emoji=hour_emoji,
-    )
+    return prepare_report(analytics, metadata, quiet=quiet)
 
 
 def generate_html_report(
@@ -229,7 +117,7 @@ def _write_report(
     quiet: bool,
     date_format: str = "%B %d, %Y at %I:%M %p",
 ) -> Path:
-    html = _render_report_template(
+    html = render_report(
         data, fixed_layout=fixed_layout, quiet=quiet, report_title=title, date_format=date_format
     )
     path.write_text(html, encoding="utf-8")
@@ -249,164 +137,6 @@ def write_notebook_report(
     data = build_report_data(selected, metadata, quiet=True)
     _write_report(data, path, title, True, True, date_format="%Y-%m-%d %H:%M")
     return metadata
-
-
-def generate_static_html(
-    html_path: str | Path,
-    output_path: str | Path | None = None,
-    quiet: bool = False,
-) -> Path:
-    """
-    Generate a static HTML report from an existing HTML report using Playwright.
-
-    Uses a real WebKit browser to render the HTML with all charts, then captures
-    the fully-rendered DOM as a self-contained static HTML file. The result doesn't
-    require JavaScript to display charts.
-
-    Args:
-        html_path: Path to the HTML report
-        output_path: Path for the output static HTML file (optional)
-        quiet: Suppress progress messages
-
-    Returns:
-        Path to the generated static HTML file
-    """
-
-    async def _generate_static() -> Path:
-        try:
-            from playwright.async_api import async_playwright
-        except ImportError as exc:
-            raise ImportError("Install the static extra and Playwright WebKit first.") from exc
-
-        html_path_resolved = Path(html_path).resolve()
-
-        if not html_path_resolved.exists():
-            raise FileNotFoundError(f"HTML file not found: {html_path_resolved}")
-
-        # Determine output path
-        nonlocal output_path
-        if output_path is None:
-            # Default: add _static suffix before .html
-            stem = html_path_resolved.stem
-            output_path = html_path_resolved.with_name(f"{stem}_static.html")
-        else:
-            output_path = Path(output_path).resolve()
-            output_path.parent.mkdir(parents=True, exist_ok=True)
-
-        if not quiet:
-            print("[*] Converting to static HTML with Playwright...")
-
-        async with async_playwright() as p:
-            # Launch headless WebKit
-            browser = await p.webkit.launch()
-
-            # Use a wider viewport for better layout
-            page = await browser.new_page(
-                viewport={"width": 1400, "height": 800},
-                device_scale_factor=2,
-            )
-
-            # Navigate to the HTML file
-            file_url = html_path_resolved.as_uri()
-            await page.goto(file_url)
-
-            # Wait for the page to fully load
-            await page.wait_for_load_state("networkidle")
-
-            # Wait for Plotly to finish rendering all charts
-            # This checks that: 1) Plotly is loaded, 2) all chart containers have rendered data
-            # Timeout is set high (2 minutes) for big groups with many members/charts
-            await page.wait_for_function("""
-                () => {
-                    // Check if Plotly is loaded
-                    if (typeof Plotly === 'undefined') return false;
-
-                    // Get all Plotly chart containers
-                    const plots = document.querySelectorAll('.js-plotly-plot');
-                    if (plots.length === 0) return false;
-
-                    // Check each plot has data (meaning it's fully rendered)
-                    for (const plot of plots) {
-                        if (!plot.data || !plot.layout) return false;
-                        // Check that SVG is present (chart is actually drawn)
-                        if (!plot.querySelector('svg.main-svg')) return false;
-                    }
-                    return true;
-                }
-            """, timeout=120000)
-
-            # Force Plotly to redraw all charts to ensure annotations render
-            await page.evaluate("""
-                () => {
-                    const plots = document.querySelectorAll('.js-plotly-plot');
-                    plots.forEach(plot => {
-                        if (window.Plotly && plot.data) {
-                            Plotly.relayout(plot, {});
-                        }
-                    });
-                }
-            """)
-
-            # Wait for relayout to complete by checking the plots are still valid
-            await page.wait_for_function("""
-                () => {
-                    const plots = document.querySelectorAll('.js-plotly-plot');
-                    for (const plot of plots) {
-                        if (!plot.querySelector('svg.main-svg')) return false;
-                    }
-                    return true;
-                }
-            """, timeout=60000)
-
-            # Get the fully rendered HTML content
-            rendered_html = await page.content()
-
-            await browser.close()
-
-        # Clean up: Remove Plotly.js script tags (charts are now static SVG)
-        # Remove CDN script tags for Plotly
-        rendered_html = re.sub(
-            r'<script[^>]*src=["\']https://cdn\.plot\.ly/plotly[^"\']*["\'][^>]*></script>',
-            "",
-            rendered_html,
-            flags=re.IGNORECASE,
-        )
-
-        # Write the static HTML file
-        output_path.write_text(rendered_html, encoding="utf-8")
-
-        if not quiet:
-            print(f"[+] Static HTML report saved: {output_path}")
-
-        return output_path
-
-    # Run the async function
-    try:
-        loop = asyncio.get_running_loop()
-    except RuntimeError:
-        loop = None
-
-    if loop is not None:
-        # Running inside an existing event loop (e.g., Jupyter/Colab)
-        # Instead of using nest_asyncio which corrupts the kernel's event loop state,
-        # run the async code in a new event loop on a separate thread.
-        # This prevents the "IndexError: pop from an empty deque" crash in Colab.
-        import concurrent.futures
-
-        def run_in_new_loop():
-            new_loop = asyncio.new_event_loop()
-            asyncio.set_event_loop(new_loop)
-            try:
-                return new_loop.run_until_complete(_generate_static())
-            finally:
-                new_loop.close()
-
-        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
-            future = executor.submit(run_in_new_loop)
-            return future.result()
-    else:
-        # No existing loop - create a new one (normal CLI usage)
-        return asyncio.run(_generate_static())
 
 
 def generate_full_report(

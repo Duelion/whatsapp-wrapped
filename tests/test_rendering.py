@@ -1,0 +1,68 @@
+"""Rendering contracts shared by the CLI and notebook."""
+
+import asyncio
+
+import pytest
+
+from whatsapp_wrapped import ChartCollection, analyze_chat, charts, prepare_report, render_report
+from whatsapp_wrapped import static as snapshot
+from whatsapp_wrapped.parser import get_chat_metadata, parse_chat
+
+
+def test_view_reuse_escapes_titles_and_builds_only_visible_charts(monkeypatch):
+    messages = parse_chat("24/01/2026, 10:01 - Pat: sticker omitted")
+    stats = analyze_chat(messages)
+    metadata = get_chat_metadata(messages)
+
+    def unexpected(*args):
+        pytest.fail("Rendered an unused chart")
+
+    monkeypatch.setattr(charts, "create_monthly_chart", unexpected)
+    monkeypatch.setattr(charts, "create_hourly_heatmap", unexpected)
+    monkeypatch.setattr(charts, "create_message_types_chart", unexpected)
+    data = prepare_report(stats, metadata, quiet=True)
+    assert data.analytics is stats
+    desktop = render_report(data, report_title="A & <B>", quiet=True)
+    fixed = render_report(data, report_title="Second", fixed_layout=True, quiet=True)
+    assert "A &amp; &lt;B&gt;" in desktop
+    assert "Second" in fixed
+    for html in (desktop, fixed):
+        assert html.count("https://cdn.plot.ly/") == 1
+        assert html.count("Plotly.newPlot(") == 7
+
+
+def test_chart_collection_includes_script_on_first_requested_figure():
+    collection = ChartCollection(analyze_chat(parse_chat("24/01/2026, 10:01 - Pat: hello")))
+    keys = ("emojis", "monthly", "top_users")
+    parts = collection.to_html_dict(keys=keys)
+    assert parts["emojis"] == ""
+    assert "cdn.plot.ly" in parts["monthly"]
+    assert "cdn.plot.ly" not in parts["top_users"]
+    assert collection.monthly is collection.monthly
+
+
+@pytest.mark.parametrize("notebook", [False, True])
+def test_static_export_uses_an_independent_loop(tmp_path, notebook, monkeypatch):
+    source = tmp_path / "original.html"
+    source.write_text("original", encoding="utf8")
+
+    async def snapshot_report(path):
+        assert path == source
+        assert asyncio.get_running_loop() is not parent
+        return "static"
+
+    monkeypatch.setattr(snapshot, "_snapshot", snapshot_report)
+    parent = None
+
+    async def in_notebook():
+        nonlocal parent
+        parent = asyncio.get_running_loop()
+        result = snapshot.generate_static_html(source)
+        assert asyncio.get_running_loop() is parent
+        return result
+
+    target = asyncio.run(in_notebook()) if notebook else snapshot.generate_static_html(source)
+    assert target.read_text(encoding="utf8") == "static"
+    with pytest.raises(ValueError, match="different"):
+        snapshot.generate_static_html(source, source)
+    assert source.read_text(encoding="utf8") == "original"

@@ -4,6 +4,7 @@ WhatsApp Chat Charts Module
 Generates Plotly charts with a modern dark aesthetic.
 """
 
+from functools import cached_property
 from typing import TYPE_CHECKING
 
 import plotly.graph_objects as go
@@ -986,9 +987,7 @@ def create_wordcloud_chart(
     if not freq_dict:
         return ""
 
-    # Set random seed for reproducibility if provided
-    if random_seed is not None:
-        random.seed(random_seed)
+    colors = random.Random(random_seed)
 
     # Accent colors from the theme (matching ACCENT_COLORS)
     wordcloud_colors = [
@@ -1002,7 +1001,7 @@ def create_wordcloud_chart(
 
     def color_func(word, font_size, position, orientation, random_state=None, **kwargs):
         """Custom color function using theme accent colors."""
-        return random.choice(wordcloud_colors)
+        return colors.choice(wordcloud_colors)
 
     # Create word cloud with dark background
     wc = WordCloud(
@@ -1033,57 +1032,71 @@ def create_wordcloud_chart(
 
 
 class ChartCollection:
-    """Collection of all charts for a report."""
+    """Build each requested figure once. Standalone callers can still request every chart."""
 
     def __init__(self, analytics: "ChatAnalytics"):
-        """
-        Generate all charts from analytics data.
+        self.analytics = analytics
 
-        Args:
-            analytics: ChatAnalytics object
-        """
-        self.messages_by_hour = create_messages_by_hour_chart(analytics.messages_by_hour)
-        self.messages_by_weekday = create_messages_by_weekday_chart(analytics.messages_by_weekday)
-        self.timeline = create_timeline_chart(analytics.messages_by_date)
-        self.top_users = create_top_users_chart(analytics.top_messagers)
-        self.message_types = create_message_types_chart(analytics.message_type_counts)
-        self.hourly_heatmap = create_hourly_heatmap(analytics.hourly_activity_by_user)
-        self.monthly = create_monthly_chart(analytics.messages_by_month)
-        self.calendar_heatmap = create_calendar_heatmap(analytics.messages_by_date)
+    @cached_property
+    def top_users(self) -> go.Figure:
+        return create_top_users_chart(self.analytics.top_messagers)
 
-        if analytics.top_emojis_overall:
-            self.emojis = create_emoji_chart(analytics.top_emojis_overall)
-        else:
-            self.emojis = None
+    @cached_property
+    def messages_by_hour(self) -> go.Figure:
+        return create_messages_by_hour_chart(self.analytics.messages_by_hour)
 
-        # Word cloud (returns base64 PNG data URI, not Plotly)
-        self.wordcloud = create_wordcloud_chart(analytics.word_frequencies)
+    @cached_property
+    def messages_by_weekday(self) -> go.Figure:
+        return create_messages_by_weekday_chart(self.analytics.messages_by_weekday)
 
-    def to_html_dict(self, include_plotlyjs_first: bool = True) -> dict[str, str]:
-        """Convert all charts to HTML divs."""
-        # top_users is the first chart in the document (in "The Voices Behind the Chat" section)
-        charts = {
-            "top_users": chart_to_html(self.top_users, include_plotlyjs_first),
-            "messages_by_hour": chart_to_html(self.messages_by_hour, False),
-            "messages_by_weekday": chart_to_html(self.messages_by_weekday, False),
-            "timeline": chart_to_html(self.timeline, False),
-            "message_types": chart_to_html(self.message_types, False),
-            "hourly_heatmap": chart_to_html(self.hourly_heatmap, False),
-            "monthly": chart_to_html(self.monthly, False),
-            "calendar_heatmap": chart_to_html(self.calendar_heatmap, False),
-        }
+    @cached_property
+    def timeline(self) -> go.Figure:
+        return create_timeline_chart(self.analytics.messages_by_date)
 
-        if self.emojis:
-            charts["emojis"] = chart_to_html(self.emojis, False)
-        else:
-            charts["emojis"] = ""
+    @cached_property
+    def message_types(self) -> go.Figure:
+        return create_message_types_chart(self.analytics.message_type_counts)
 
-        # Word cloud is already a base64 data URI, wrap in img tag
-        if self.wordcloud:
-            charts["wordcloud"] = (
-                f'<img src="{self.wordcloud}" alt="Word Cloud" style="width: 100%; height: auto; border-radius: var(--radius-md);">'
-            )
-        else:
-            charts["wordcloud"] = ""
+    @cached_property
+    def hourly_heatmap(self) -> go.Figure:
+        return create_hourly_heatmap(self.analytics.hourly_activity_by_user)
 
+    @cached_property
+    def monthly(self) -> go.Figure:
+        return create_monthly_chart(self.analytics.messages_by_month)
+
+    @cached_property
+    def calendar_heatmap(self) -> go.Figure:
+        return create_calendar_heatmap(self.analytics.messages_by_date)
+
+    @cached_property
+    def emojis(self) -> go.Figure | None:
+        if not self.analytics.top_emojis_overall:
+            return None
+        return create_emoji_chart(self.analytics.top_emojis_overall)
+
+    @cached_property
+    def wordcloud(self) -> str:
+        return create_wordcloud_chart(self.analytics.word_frequencies)
+
+    def to_html_dict(
+        self, include_plotlyjs_first: bool = True, *, keys: tuple[str, ...] | None = None
+    ) -> dict[str, str]:
+        """Load Plotly only on the first actual figure, in document order."""
+        available = ('top_users','messages_by_hour','messages_by_weekday','timeline','message_types','hourly_heatmap','monthly','calendar_heatmap','emojis','wordcloud')
+        charts = {}
+        for key in available if keys is None else keys:
+            if key not in available:
+                raise ValueError(f"Unknown chart: {key}")
+            value = getattr(self, key)
+            if value is None or (isinstance(value, str) and not value):
+                charts[key] = ""
+            elif key == "wordcloud":
+                charts[key] = (
+                    f'<img src="{value}" alt="Word Cloud" '
+                    'style="width: 100%; height: auto; border-radius: var(--radius-md);">'
+                )
+            else:
+                charts[key] = chart_to_html(value, include_plotlyjs_first)
+                include_plotlyjs_first = False
         return charts
