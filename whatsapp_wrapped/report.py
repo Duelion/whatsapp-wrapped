@@ -6,7 +6,13 @@ from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader
 
-from .analytics import BADGE_DEFINITIONS, ChatAnalytics, calculate_badges, format_hour, get_hour_emoji
+from .analytics import (
+    BADGE_DEFINITIONS,
+    ChatAnalytics,
+    calculate_badges,
+    format_hour,
+    get_hour_emoji,
+)
 from .charts import (
     ChartCollection,
     chart_to_html,
@@ -109,10 +115,10 @@ def _observations(a: ChatAnalytics, counts: dict[str, int]) -> dict:
         rhythm = f"Every weekday recorded {high:,} messages."
     elif low and high / low >= 1.05:
         rhythm += f" That’s {high / low:.1f} times the total for {low_day}."
-    return dict(notes=notes, ranking=ranking, duration=duration or "0s",
-                active=a.messages_by_date.height, weekday_total=high, rhythm=rhythm,
-                peak=a.messages_by_hour["count"].max(), session=session,
-                words=a.word_frequencies.head(5).rows())
+    return {"notes": notes, "ranking": ranking, "duration": duration or "0s",
+                "active": a.messages_by_date.height, "weekday_total": high, "rhythm": rhythm,
+                "peak": a.messages_by_hour["count"].max(), "session": session,
+                "words": a.word_frequencies.head(5).rows()}
 
 
 def render_report(

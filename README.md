@@ -26,6 +26,19 @@
 
 ---
 
+## What’s new in 1.1.0
+
+- **One Colab cell** takes you from import to download, with setup progress, date coverage and excluded-record counts.
+- **Offline reports** include participant highlights, sticker counts, award definitions and a timeline that shows quiet days.
+- **Custom word filters** let you remove names and nicknames from the cloud and top words list. Accented and unaccented spellings count together.
+- **Clearer rankings** show each member’s message count and share of the conversation. The longest exchange and the busiest session are measured separately.
+
+### Inside the sample
+
+[Explore The Matrix 2026](https://duelion.github.io/whatsapp-wrapped/sample_report.html) or [download the standalone HTML](https://github.com/Duelion/whatsapp-wrapped/raw/main/sample_report.html).
+
+The sample preserves group activity across 360 days, including 11,966 messages and 2,431 attachments. It uses fictional names and shuffled sender assignments. Its 40,770 words, word cloud and emoji statistics come from synthetic text. No original chat messages are included.
+
 ## Quick start
 
 Choose [Google Colab](https://colab.research.google.com/github/Duelion/whatsapp-wrapped/blob/main/whatsapp_wrapped.ipynb) to run in a browser, or [run locally](#run-locally) to keep the export on your computer. Both routes produce offline HTML reports.

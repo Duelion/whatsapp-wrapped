@@ -114,7 +114,7 @@ def test_ready_browser_skips_installation(monkeypatch):
 def test_custom_cloud_exclusions_and_cache(tmp_path):
     app = Session(tmp_path, "test", 0, Mock())
     source = tmp_path / "chat.txt"
-    source.write_text("24/01/2026, 10:00 - Jaime: Jaime Jaimecito café coffee", encoding="utf8")
+    source.write_text("24/01/2026, 10:00 - Alex: Alex Alexander café coffee", encoding="utf8")
     app.options()
     app.load(0)
     opts = (2026, [[0, ""]], "Demo", False)
@@ -122,10 +122,10 @@ def test_custom_cloud_exclusions_and_cache(tmp_path):
     original = app.stats
     app.desktop()
     assert app.analyze(*opts)["cached"]
-    assert not app.analyze(*opts, "JAIME, CAFE\ncoffee, jaime")["cached"]
-    assert app.stats.word_frequencies["word"].to_list() == ["jaimecito"]
+    assert not app.analyze(*opts, "ALEX, CAFE\ncoffee, alex")["cached"]
+    assert app.stats.word_frequencies["word"].to_list() == ["alexander"]
     assert original.total_words == app.stats.total_words == 4
-    app.analyze(*opts, "jaime jaimecito café coffee")
+    app.analyze(*opts, "alex alexander café coffee")
     assert app.stats.word_frequencies.is_empty()
     app.analyze(*opts)
     assert app.stats.word_frequencies.equals(original.word_frequencies)

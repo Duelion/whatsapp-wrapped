@@ -97,7 +97,7 @@ function show(id){
  root.querySelectorAll('.steps b').forEach((el,i)=>el.classList.toggle('active',i===['import','configure','done'].indexOf(id)));
 }
 function diagnostics(){
- $('diag').replaceChildren(...['dev @ '+config.revision+' · Setup '+config.setup+' s to import',...Object.entries(times).map(([k,v])=>k+' · '+v+' s'),...errors].map(s=>node('div',s)));
+ $('diag').replaceChildren(...[config.revision+' · Setup '+config.setup+' s to import',...Object.entries(times).map(([k,v])=>k+' · '+v+' s'),...errors].map(s=>node('div',s)));
 }
 function warn(text){$('problem').hidden=!text;$('problem').textContent=text}
 async function call(action,...args){

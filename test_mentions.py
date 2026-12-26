@@ -6,8 +6,8 @@ from whatsapp_wrapped.analytics import extract_word_frequencies
 test_df = pl.DataFrame({
     'message_type': ['text', 'text', 'text', 'text'],
     'message': [
-        'Hola @Gonzalo como estas?',
-        'El numero es @32984238948923',
+        'Hola @Alex como estas?',
+        'El numero es @00000000000000',
         'Este es un mensaje normal sin menciones',
         'Otro mensaje con @usuario123 y texto'
     ]

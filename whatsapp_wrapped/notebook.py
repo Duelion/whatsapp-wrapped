@@ -144,8 +144,9 @@ class Session:
         self.metadata = get_chat_metadata(rows, title)
         self.stats = analyze_chat(rows)
         if anonymous or ignored_words.strip():
-            from .text import word_tokens
             import polars as pl
+
+            from .text import word_tokens
 
             exclusions = [ignored_words]
             if anonymous:

@@ -270,7 +270,7 @@ def create_timeline_chart(messages_by_date: pl.DataFrame) -> go.Figure:
     trend = messages_by_date["count"].rolling_mean(7, min_samples=1)
     fig.add_scatter(
         x=dates, y=trend.to_list(), mode="lines", name="7-day average",
-        line=dict(color="#5eead4", width=2.5),
+        line={"color": "#5eead4", "width": 2.5},
         hovertemplate="%{x|%b %d} · 7-day average %{y:.1f}<extra></extra>",
     )
     peaks = []
@@ -279,7 +279,7 @@ def create_timeline_chart(messages_by_date: pl.DataFrame) -> go.Figure:
             peaks.append(day)
             fig.add_annotation(
                 x=day, y=count, text=f"{day:%b %d} · {count:,}",
-                font=dict(color="white"), bgcolor="#334155", borderpad=4,
+                font={"color": "white"}, bgcolor="#334155", borderpad=4,
                 ax=45 if day <= dates[len(dates)//2] else -45, ay=-28,
             )
             if len(peaks) == 2:
@@ -379,7 +379,7 @@ def create_top_users_chart(top_messagers: list[tuple[str, int]]) -> go.Figure:
         for offset, label in [(82, f"{count:,}"), (152, f"{share:.1f}%")]:
             fig.add_annotation(
                 xref="paper", x=1, xshift=offset, xanchor="right", y=user,
-                text=label, showarrow=False, font=dict(size=14, color="#fafafa"),
+                text=label, showarrow=False, font={"size": 14, "color": "#fafafa"},
             )
     layout["bargap"] = 0.3
 
@@ -672,8 +672,8 @@ def create_calendar_heatmap(messages_by_date: pl.DataFrame) -> go.Figure:
                 [1, COLORS["violet"]],
             ],
             showscale=True,
-            colorbar=dict(thickness=10, len=1, tickfont=dict(color="#e4e4e7"),
-                          tickvals=sorted({round(max(counts)*i/4) for i in range(5)})),
+            colorbar={"thickness": 10, "len": 1, "tickfont": {"color": "#e4e4e7"},
+                          "tickvals": sorted({round(max(counts)*i/4) for i in range(5)})},
             hovertext=hover_texts,
             hovertemplate="%{hovertext}<extra></extra>",
             xgap=4,
