@@ -75,7 +75,7 @@
 <div class="row spread card"><div><b id="selection"></b><div class="warn" id="merged"></div></div><button class="primary" id="generate">Generate my Wrapped →</button></div>
 </section>
 <section id="working" hidden aria-live="polite"><span class="tag">In progress</span><h2 id="stage"></h2><progress id="bar"></progress><p id="elapsed"></p></section>
-<section id="done" hidden><div class="tag">✓ Your Wrapped is ready</div><h2 id="resultTitle"></h2><div class="row spread card" id="metrics"></div>
+<section id="done" hidden><div id="completion" class="tag">✓ Your Wrapped is ready</div><h2 id="resultTitle"></h2><div class="row spread card" id="metrics"></div>
 <div class="row"><div class="grow"><img id="preview" alt="Report preview"></div><div class="grow" id="files"></div></div>
 <div class="row" style="margin-top:18px"><button id="back">Change settings</button><button id="again">Another chat</button><button class="quiet" id="remove">Delete reports</button></div>
 <p id="finished"></p></section>
@@ -112,7 +112,7 @@ async function task(fallback,fn){
  try{await fn()}catch(e){warn(e.message);show(fallback)}
  finally{busy=false;clearInterval(timer);$('clean').disabled=false}
 }
-let polling, setupTimer;
+let polling, setupTimer, queued;
 function browserStatus(state){
  config.browser=state;
  const running=state.status==='running', ready=state.status==='ready';
@@ -121,7 +121,7 @@ function browserStatus(state){
  const total=state.stages.reduce((a,s)=>a+s[1],0);
  $('headline').textContent=running?'Import is ready · Browser setup in progress':ready?'Setup complete · '+total.toFixed(1)+' s':'Desktop ready · Browser setup failed';
  $('running').textContent=ready?'':state.detail;
- $('hint').textContent=running?'You can choose your chat now. Static reports need the browser.':ready?'Interactive and static reports are available.':'Run the start cell again to retry installation. You can still generate an interactive report.';
+ $('hint').textContent=running?'You can import and customize a chat while the browser installs.':ready?'Browser verified. Static rendering is available.':'Run the start cell again to retry installation. You can still generate an interactive report.';
  if(running){
    let start=performance.now();
    const tick=()=>{$('running').textContent='◷  '+state.detail+'  ·  '+Math.floor(state.elapsed+(performance.now()-start)/1000)+' s elapsed'};
@@ -232,6 +232,8 @@ async function done(cached=false){
  stage('Checking report files…',.95);result=await call('result');times=result.times;diagnostics();
  $('resultTitle').textContent=result.title;
  $('metrics').replaceChildren(...[['Messages',result.messages],['Members',result.people],['Words',result.words],['Daily average',result.daily]].map(([k,v])=>{let d=node('div','');d.append(node('b',num(v),'value'),node('small',k));return d}));
+ $('completion').textContent=result.files.static?'✓ Your Wrapped is ready':'✓ Interactive report ready';
+ $('preview').parentElement.hidden=!result.preview;
  $('preview').hidden=!result.preview;if(result.preview)$('preview').src='data:image/jpeg;base64,'+result.preview;
  $('files').replaceChildren();
  for(const [key,label,info] of [['desktop','Interactive HTML','Explore charts in a desktop browser.'],['static','Static HTML','Fixed layout. Zoom and pan on a phone.'],['zip','Download both as ZIP','']]){
@@ -242,13 +244,14 @@ async function done(cached=false){
   const pending=config.browser.status==='running';
   $('files').append(node('p',pending?'Your interactive file is ready. Static rendering will start after browser setup.':'Static report unavailable. Check setup above.'));
   if(pending){
-    const wait=setInterval(()=>{
+    clearInterval(queued);queued=setInterval(()=>{
       if(config.browser.status==='running'||busy)return;
-      clearInterval(wait);
+      clearInterval(queued);
+      if(!$('done').hidden&&config.browser.status==='failed')warn('Browser setup failed. Your interactive file is ready. Run the start cell again to retry.');
       if(!$('done').hidden&&config.browser.status==='ready')task('done',async()=>{await convert();await done()});
     },1500);
   }
-  $('files').append(button('Retry static report',()=>{if(config.browser.status==='running')return warn('Browser installation is still running.');task('done',async()=>{await convert();await done()})}));
+  if(!pending)$('files').append(button('Retry static report',()=>{if(config.browser.status==='running')return warn('Browser installation is still running.');task('done',async()=>{await convert();await done()})}));
 }
  $('finished').textContent=(cached?'Reused unchanged reports':'Completed')+' in '+((performance.now()-started)/1000).toFixed(1)+' s · Download before ending your runtime.';
  show('done')
